@@ -1,3 +1,4 @@
+import { isMenuItemSoldOut } from '../../../../packages/domain/src/menuItemAvailability.ts';
 import type { AddressRecord } from '../domain/entities';
 import {
   type DiscoveryRestaurant,
@@ -5,7 +6,7 @@ import {
   getRestaurantAvailability,
   isRestaurantVisibleToCustomers,
   normalizeRestaurantQuery,
-} from './restaurantAvailability';
+} from './restaurantAvailability.ts';
 
 // The catalog menu item carries a couple of fields (image, description) that the
 // leaner DiscoveryRestaurant.menu type omits. A menu item without them is still
@@ -17,6 +18,7 @@ type MealMenuItem = {
   id: string;
   image?: string;
   isAvailable?: boolean;
+  unavailableUntil?: string | null;
   name: string;
   price: number;
 };
@@ -75,7 +77,10 @@ export const buildMealSearchResults = (
       const items: MealMenuItem[] = category.items ?? [];
 
       items.forEach((item) => {
-        if (item.isAvailable === false) {
+        // Sold-out meals (manual or timed) are left out of search: a search
+        // result is an invitation to order. The restaurant page still lists
+        // them, greyed, so the dish does not vanish from the menu itself.
+        if (isMenuItemSoldOut(item)) {
           return;
         }
 
@@ -132,7 +137,7 @@ export const getPopularMealCategories = (restaurants: DiscoveryRestaurant[], lim
 
     (restaurant.menu ?? []).forEach((category) => {
       const items: MealMenuItem[] = category.items ?? [];
-      const hasAvailableItem = items.some((item) => item.isAvailable !== false);
+      const hasAvailableItem = items.some((item) => !isMenuItemSoldOut(item));
       if (!hasAvailableItem) {
         return;
       }

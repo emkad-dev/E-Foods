@@ -12,6 +12,12 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { FontAwesome } from '@expo/vector-icons';
 import { MIN_TAP_TARGET, elevation, radius, useNotice } from '@feasty/design-system';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import {
+  getMenuItemBackAt,
+  getMenuItemBackAtLabel,
+  isMenuItemSoldOut,
+  sortSoldOutLast,
+} from '../../../../../../packages/domain/src/menuItemAvailability';
 import { RESTAURANTS_REALTIME_TOPIC, subscribeToRealtimeChanges } from '../../../../../../packages/auth/src';
 import type { RealtimeResourceSubscribe } from '../../../../../../packages/runtime/src';
 import { useRealtimeResource } from '../../../../../../packages/runtime/src';
@@ -54,6 +60,7 @@ type MenuItem = {
   price: number;
   image?: string;
   isAvailable?: boolean;
+  unavailableUntil?: string | null;
 };
 
 type MenuCategory = {
@@ -126,9 +133,13 @@ export default function RestaurantDetail() {
         return;
       }
 
+      // Sold-out meals stay on the menu, greyed and after the available ones
+      // in their category, so a customer can see the dish exists and when it
+      // is back rather than wondering where it went. They cannot be added; the
+      // server refuses them at checkout regardless (isMenuItemAvailable).
       const nextMenu = (((nextRestaurant.menu as MenuCategory[] | undefined) ?? []).map((category) => ({
         category: category.category,
-        items: (category.items ?? []).filter((item) => item.isAvailable !== false),
+        items: sortSoldOutLast(category.items ?? []),
       })));
 
       const filteredMenu = nextMenu.filter((category) => category.items.length > 0);
@@ -197,6 +208,10 @@ export default function RestaurantDetail() {
   });
 
   const handleAddToCart = (item: MenuItem) => {
+    if (isMenuItemSoldOut(item)) {
+      return;
+    }
+
     if (!isCovered) {
       // Was `Alert.alert`, i.e. nothing at all on app.feasty.com.ng: the tap
       // added no item, moved no cart badge and explained nothing, so Add read
@@ -231,6 +246,35 @@ export default function RestaurantDetail() {
       message: 'Item saved. You can keep browsing or open your cart.',
     });
   };
+
+  // A timed sold-out meal comes back on its own with no write, so no Realtime
+  // event announces it. Re-sort and re-enable it at that moment instead of
+  // leaving it greyed until something else refreshes the screen.
+  useEffect(() => {
+    const now = new Date();
+    let nextChangeMs = Number.POSITIVE_INFINITY;
+    menu.forEach((category) =>
+      category.items.forEach((item) => {
+        const backAt = getMenuItemBackAt(item, now);
+        if (backAt && backAt.getTime() < nextChangeMs) {
+          nextChangeMs = backAt.getTime();
+        }
+      })
+    );
+
+    if (!Number.isFinite(nextChangeMs)) {
+      return;
+    }
+
+    // Capped: setTimeout overflows past ~24.8 days, and a screen left open
+    // that long can simply re-check a day later.
+    const delayMs = Math.min(Math.max(nextChangeMs - now.getTime(), 0) + 500, 86_400_000);
+    const timer = setTimeout(() => {
+      setMenu((current) => current.map((category) => ({ ...category, items: sortSoldOutLast(category.items) })));
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [menu]);
 
   const visibleMenu = useMemo(() => {
     if (!selectedCategory) {
@@ -387,16 +431,28 @@ export default function RestaurantDetail() {
               <Text style={styles.categoryTitle}>{category.category}</Text>
               <Text style={styles.categoryCount}>{category.items.length} meals</Text>
             </View>
-            {category.items.map((menuItem) => (
+            {category.items.map((menuItem) => {
+              const soldOut = isMenuItemSoldOut(menuItem);
+              const backAtLabel = soldOut ? getMenuItemBackAtLabel(menuItem) : null;
+              const addDisabled = soldOut || restaurant.isOpen === false;
+
+              return (
               <View
                 key={menuItem.id}
-                style={[styles.menuItemCard, menuItem.id === highlightId ? styles.menuItemCardHighlighted : null]}
+                style={[
+                  styles.menuItemCard,
+                  soldOut ? styles.menuItemCardSoldOut : null,
+                  menuItem.id === highlightId ? styles.menuItemCardHighlighted : null,
+                ]}
               >
                 <RemoteImage
                   uri={menuItem.image}
-                  style={styles.menuItemImage}
+                  style={[styles.menuItemImage, soldOut ? styles.menuItemImageSoldOut : null]}
                   fallback={
-                    <ImagePlaceholder style={styles.menuItemImage} size={20} />
+                    <ImagePlaceholder
+                      style={[styles.menuItemImage, soldOut ? styles.menuItemImageSoldOut : null]}
+                      size={20}
+                    />
                   }
                 />
                 <View style={styles.menuItemInfo}>
@@ -406,16 +462,32 @@ export default function RestaurantDetail() {
                       <Text style={styles.matchTagText}>Your search match</Text>
                     </View>
                   ) : null}
-                  <Text style={styles.itemName} numberOfLines={1}>{menuItem.name}</Text>
+                  {soldOut ? (
+                    <View style={styles.soldOutRow}>
+                      <View style={styles.soldOutBadge}>
+                        <Text style={styles.soldOutBadgeText}>Sold out</Text>
+                      </View>
+                      {backAtLabel ? <Text style={styles.soldOutBackAt}>{backAtLabel}</Text> : null}
+                    </View>
+                  ) : null}
+                  <Text style={[styles.itemName, soldOut ? styles.itemNameSoldOut : null]} numberOfLines={1}>
+                    {menuItem.name}
+                  </Text>
                   {menuItem.description ? (
                     <Text style={styles.itemDesc} numberOfLines={2}>{menuItem.description}</Text>
                   ) : null}
-                  <Text style={styles.itemPrice}>{formatMoney(menuItem.price)}</Text>
+                  <Text style={[styles.itemPrice, soldOut ? styles.itemPriceSoldOut : null]}>
+                    {formatMoney(menuItem.price)}
+                  </Text>
                 </View>
                 <TouchableOpacity
                   style={[
                     styles.addButton,
-                    restaurant.isOpen === false || !isCovered ? styles.addButtonDisabled : null,
+                    soldOut
+                      ? styles.addButtonSoldOut
+                      : restaurant.isOpen === false || !isCovered
+                        ? styles.addButtonDisabled
+                        : null,
                   ]}
                   onPress={() => handleAddToCart(menuItem)}
                   // Intentionally NOT `restaurant.isOpen === false || !isCovered` here: a
@@ -424,14 +496,27 @@ export default function RestaurantDetail() {
                   // COVERAGE_COMING_SOON explanation, rather than hit a dead button with no
                   // feedback. The disabled STYLE reflects both conditions; `disabled` itself
                   // stays keyed only on isOpen.
-                  disabled={restaurant.isOpen === false}
+                  //
+                  // Sold out IS disabled outright: the badge on the row is the
+                  // whole explanation, and the server would refuse it anyway.
+                  disabled={addDisabled}
                   accessibilityRole="button"
-                  accessibilityLabel={`Add ${menuItem.name} to cart`}
+                  accessibilityState={{ disabled: addDisabled }}
+                  accessibilityLabel={
+                    soldOut
+                      ? `${menuItem.name} is sold out${backAtLabel ? `. ${backAtLabel}` : ''}`
+                      : `Add ${menuItem.name} to cart`
+                  }
                 >
-                  <FontAwesome name="plus" size={16} color={customerTheme.textOnBrand} />
+                  <FontAwesome
+                    name="plus"
+                    size={16}
+                    color={soldOut ? customerTheme.textMuted : customerTheme.textOnBrand}
+                  />
                 </TouchableOpacity>
               </View>
-            ))}
+              );
+            })}
           </Animated.View>
         )}
         contentContainerStyle={styles.container}
@@ -662,6 +747,45 @@ const styles = StyleSheet.create({
     minHeight: 92,
     overflow: 'hidden',
   },
+  // Sold out: a muted card, a faded photo and secondary-colour copy. The text
+  // uses text.secondary (4.5:1 or better on the muted surface) rather than an
+  // opacity dim, so the name and price stay readable.
+  menuItemCardSoldOut: {
+    backgroundColor: customerTheme.surfaceMuted,
+  },
+  menuItemImageSoldOut: {
+    opacity: 0.45,
+  },
+  soldOutRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: 6,
+  },
+  soldOutBadge: {
+    backgroundColor: customerTheme.hero,
+    borderRadius: radius.pill,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  soldOutBadgeText: {
+    color: customerTheme.textOnInverse,
+    fontSize: 11,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+  },
+  soldOutBackAt: {
+    color: customerTheme.text,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  itemNameSoldOut: {
+    color: customerTheme.textMuted,
+  },
+  itemPriceSoldOut: {
+    color: customerTheme.textMuted,
+  },
   menuItemCardHighlighted: {
     borderColor: customerTheme.accentStrong,
     borderWidth: 2,
@@ -729,6 +853,10 @@ const styles = StyleSheet.create({
   // out of coverage, so it must not read as dead) and keeps the label legible.
   addButtonDisabled: {
     opacity: 0.5,
+  },
+  // Same 44pt box, grey instead of brand green: it cannot be pressed at all.
+  addButtonSoldOut: {
+    backgroundColor: customerTheme.surfaceStrong,
   },
   emptyState: {
     alignItems: 'center',

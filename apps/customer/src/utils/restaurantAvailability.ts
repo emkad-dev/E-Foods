@@ -1,3 +1,4 @@
+import { isMenuItemSoldOut } from '../../../../packages/domain/src/menuItemAvailability.ts';
 import type { AddressRecord, RestaurantDocument } from '../domain/entities';
 
 type CoordinatePoint = {
@@ -28,6 +29,7 @@ export type DiscoveryRestaurant = Partial<RestaurantDocument> & {
       categoryLabel?: string;
       id: string;
       isAvailable?: boolean;
+      unavailableUntil?: string | null;
       name: string;
       price: number;
     }[];
@@ -177,9 +179,12 @@ export const getRestaurantServiceRadiusKm = (restaurant: DiscoveryRestaurant) =>
   return configured !== null && configured > 0 ? configured : DEFAULT_SERVICE_RADIUS_KM;
 };
 
+// Counts orderable items by the same rule as the server's hasAvailableMenuItem
+// (manual off OR a still-future unavailableUntil both exclude an item); this
+// used to read isAvailable alone and so disagreed on timed sold-out items.
 const getPublishedMenuItemCount = (restaurant: DiscoveryRestaurant) =>
   (restaurant.menu ?? []).reduce(
-    (sum, category) => sum + category.items.filter((item) => item.isAvailable !== false).length,
+    (sum, category) => sum + category.items.filter((item) => !isMenuItemSoldOut(item)).length,
     0
   );
 

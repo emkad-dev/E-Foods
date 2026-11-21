@@ -12,6 +12,11 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BusyLabel, MIN_TAP_TARGET, radius, useNotice } from '@feasty/design-system';
+import {
+  getMenuItemBackAtLabel,
+  isMenuItemSoldOut,
+  type MenuItemAvailabilityFields,
+} from '../../../../packages/domain/src/menuItemAvailability';
 import { toUserMessage } from '../../../../packages/observability/src/userMessage';
 import LoadingSkeleton from '../../src/components/LoadingSkeleton';
 import { useAuth } from '../../src/contexts/AuthContext';
@@ -29,26 +34,9 @@ import { switchColorProps, switchControlStyle } from '../../src/theme/switchCont
 // only (no order-placement decision is made here — that stays server-side).
 // Unavailable when isAvailable === false (manual, indefinite) OR
 // unavailableUntil is still in the future (timed, auto-resumes with no
-// partner action once it passes).
-const isItemCurrentlyUnavailable = (item: { isAvailable?: boolean; unavailableUntil?: string | null }) => {
-  if (item.isAvailable === false) {
-    return true;
-  }
-
-  if (item.unavailableUntil) {
-    const untilMs = Date.parse(item.unavailableUntil);
-    return Number.isFinite(untilMs) && untilMs > Date.now();
-  }
-
-  return false;
-};
-
-const formatUnavailableUntil = (value: string) => {
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime())
-    ? null
-    : parsed.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-};
+// partner action once it passes). Shared with the customer app so the two
+// screens can never disagree about which meals are sold out.
+const isItemCurrentlyUnavailable = (item: MenuItemAvailabilityFields) => isMenuItemSoldOut(item);
 
 const toSlug = (value: string) =>
   value
@@ -579,19 +567,25 @@ export default function PartnerMenuScreen() {
               {menuCategory.items.map((item) => {
                 const itemUnavailable = isItemCurrentlyUnavailable(item);
                 const isToggling = togglingItemId === item.id;
-                const resumeLabel =
-                  itemUnavailable && item.isAvailable !== false && item.unavailableUntil
-                    ? formatUnavailableUntil(item.unavailableUntil)
-                    : null;
+                // "Back at 15:00" / "Back tomorrow at 08:00" for the timed form
+                // only; a manual sold-out has no time to promise.
+                const resumeLabel = itemUnavailable ? getMenuItemBackAtLabel(item) : null;
 
                 return (
-                  <View key={item.id} style={styles.itemRow}>
+                  <View key={item.id} style={[styles.itemRow, itemUnavailable ? styles.itemRowSoldOut : null]}>
                     <View style={styles.itemMeta}>
-                      <Text style={styles.itemName}>{item.name}</Text>
+                      {itemUnavailable ? (
+                        <View style={styles.soldOutRow}>
+                          <View style={styles.soldOutBadge}>
+                            <Text style={styles.soldOutBadgeText}>Sold out</Text>
+                          </View>
+                          <Text style={styles.soldOutResume}>{resumeLabel ?? 'Until you turn it back on'}</Text>
+                        </View>
+                      ) : null}
+                      <Text style={[styles.itemName, itemUnavailable ? styles.itemNameSoldOut : null]}>{item.name}</Text>
                       <Text style={styles.itemInfo}>
                         ₦{item.price.toFixed(2)} | {item.categoryLabel ?? menuCategory.category} |{' '}
                         {itemUnavailable ? 'Sold out' : 'Available'}
-                        {resumeLabel ? ` (back at ${resumeLabel})` : ''}
                       </Text>
                       {item.description ? <Text style={styles.itemDescription}>{item.description}</Text> : null}
                     </View>
@@ -887,6 +881,40 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     marginTop: 12,
     padding: 14,
+  },
+  // Sold out: a shaded row with a dashed edge so it reads as "off" at a glance
+  // down a long menu. The remaining text keeps text.primary / text.secondary
+  // on surface.muted (both AA) rather than an opacity dim.
+  itemRowSoldOut: {
+    backgroundColor: partnerTheme.surfaceMuted,
+    borderStyle: 'dashed',
+  },
+  soldOutRow: {
+    alignItems: 'center',
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 8,
+  },
+  soldOutBadge: {
+    backgroundColor: partnerTheme.hero,
+    borderRadius: radius.pill,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  soldOutBadgeText: {
+    color: partnerTheme.textOnHero,
+    fontSize: 11,
+    fontWeight: '800',
+    textTransform: 'uppercase',
+  },
+  soldOutResume: {
+    color: partnerTheme.text,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  itemNameSoldOut: {
+    color: partnerTheme.textMuted,
   },
   itemMeta: {
     flex: 1,
