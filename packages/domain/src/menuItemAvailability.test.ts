@@ -11,6 +11,11 @@ import {
   getMenuItemBackAtLabel,
   isMenuItemSoldOut,
   sortSoldOutLast,
+  buildSoldOutUntilPresets,
+  getNextLagosMorning,
+  getPickableHours,
+  MAX_SOLD_OUT_WINDOW_MS,
+  resolvePickedSoldOutTime,
 } from './menuItemAvailability.ts';
 
 // 12:00 UTC = 13:00 in Lagos.
@@ -84,4 +89,67 @@ test('sortSoldOutLast keeps each group in its original order', () => {
   );
   // Does not mutate the input.
   assert.deepEqual(items.map((item) => item.id), ['a', 'b', 'c', 'd', 'e']);
+});
+
+// --- "Sold out until..." choices ---
+
+test('getNextLagosMorning is 08:00 Lagos (07:00 UTC) on the next Lagos day', () => {
+  // 13:00 Lagos on the 21st -> 08:00 Lagos on the 22nd.
+  assert.equal(getNextLagosMorning(NOW).toISOString(), '2026-11-22T07:00:00.000Z');
+  // 23:30 UTC on the 21st is 00:30 on the 22nd in Lagos -> the 23rd.
+  assert.equal(getNextLagosMorning(new Date('2026-11-21T23:30:00.000Z')).toISOString(), '2026-11-23T07:00:00.000Z');
+  // 22:59 UTC is still the 21st in Lagos (23:59) -> the 22nd.
+  assert.equal(getNextLagosMorning(new Date('2026-11-21T22:59:00.000Z')).toISOString(), '2026-11-22T07:00:00.000Z');
+  // Month and year rollover.
+  assert.equal(getNextLagosMorning(new Date('2026-12-31T12:00:00.000Z')).toISOString(), '2027-01-01T07:00:00.000Z');
+});
+
+test('buildSoldOutUntilPresets offers the four owner-approved choices', () => {
+  const presets = buildSoldOutUntilPresets(NOW);
+
+  assert.deepEqual(
+    presets.map((preset) => [preset.id, preset.label, preset.unavailableUntil]),
+    [
+      ['manual', 'Until I turn it back on', null],
+      ['oneHour', 'For 1 hour', '2026-11-21T13:00:00.000Z'],
+      ['threeHours', 'For 3 hours', '2026-11-21T15:00:00.000Z'],
+      ['tomorrowMorning', 'Until tomorrow morning', '2026-11-22T07:00:00.000Z'],
+    ]
+  );
+  assert.equal(presets[1].detail, 'Back at 14:00');
+  assert.equal(presets[3].detail, 'Back tomorrow at 08:00');
+});
+
+test('every timed preset is inside the server bounds', () => {
+  buildSoldOutUntilPresets(NOW)
+    .filter((preset) => preset.unavailableUntil)
+    .forEach((preset) => {
+      const deltaMs = Date.parse(preset.unavailableUntil as string) - NOW.getTime();
+      assert.ok(deltaMs > 0 && deltaMs <= MAX_SOLD_OUT_WINDOW_MS, preset.id);
+    });
+});
+
+test('resolvePickedSoldOutTime: Lagos time today or tomorrow, never the past', () => {
+  const today = resolvePickedSoldOutTime('today', 18, 30, NOW);
+  assert.equal(today.ok && today.until.toISOString(), '2026-11-21T17:30:00.000Z');
+
+  const tomorrow = resolvePickedSoldOutTime('tomorrow', 9, 0, NOW);
+  assert.equal(tomorrow.ok && tomorrow.until.toISOString(), '2026-11-22T08:00:00.000Z');
+
+  // 13:00 Lagos is now: not in the future.
+  assert.equal(resolvePickedSoldOutTime('today', 13, 0, NOW).ok, false);
+  assert.equal(resolvePickedSoldOutTime('today', 9, 0, NOW).ok, false);
+  assert.equal(resolvePickedSoldOutTime('today', 13, 15, NOW).ok, true);
+  assert.equal(resolvePickedSoldOutTime('today', 24, 0, NOW).ok, false);
+  assert.equal(resolvePickedSoldOutTime('today', 10, 75, NOW).ok, false);
+});
+
+test('getPickableHours drops hours already gone today and keeps all of tomorrow', () => {
+  // 13:00 Lagos: 13 still has :15/:30/:45 ahead.
+  assert.deepEqual(getPickableHours('today', NOW), [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+  // 13:50 Lagos: the 13:45 slot has gone.
+  assert.equal(getPickableHours('today', new Date('2026-11-21T12:50:00.000Z'))[0], 14);
+  assert.equal(getPickableHours('tomorrow', NOW).length, 24);
+  // 23:50 Lagos: nothing left today.
+  assert.deepEqual(getPickableHours('today', new Date('2026-11-21T22:50:00.000Z')), []);
 });

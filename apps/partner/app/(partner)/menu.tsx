@@ -13,12 +13,15 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BusyLabel, MIN_TAP_TARGET, radius, useNotice } from '@feasty/design-system';
 import {
+  formatBackAtLabel,
+  getMenuItemBackAt,
   getMenuItemBackAtLabel,
   isMenuItemSoldOut,
   type MenuItemAvailabilityFields,
 } from '../../../../packages/domain/src/menuItemAvailability';
 import { toUserMessage } from '../../../../packages/observability/src/userMessage';
 import LoadingSkeleton from '../../src/components/LoadingSkeleton';
+import SoldOutUntilSheet from '../../src/components/SoldOutUntilSheet';
 import { useAuth } from '../../src/contexts/AuthContext';
 import { usePartnerRestaurant } from '../../src/hooks/usePartnerRestaurant';
 import {
@@ -37,6 +40,8 @@ import { switchColorProps, switchControlStyle } from '../../src/theme/switchCont
 // partner action once it passes). Shared with the customer app so the two
 // screens can never disagree about which meals are sold out.
 const isItemCurrentlyUnavailable = (item: MenuItemAvailabilityFields) => isMenuItemSoldOut(item);
+
+type AvailabilityTarget = { id: string; name: string } & MenuItemAvailabilityFields;
 
 const toSlug = (value: string) =>
   value
@@ -128,6 +133,8 @@ export default function PartnerMenuScreen() {
   });
   const [saving, setSaving] = useState(false);
   const [togglingItemId, setTogglingItemId] = useState<string | null>(null);
+  // The meal whose "Sold out" was tapped, while the how-long sheet is open.
+  const [soldOutTarget, setSoldOutTarget] = useState<AvailabilityTarget | null>(null);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [categoryId, setCategoryId] = useState<MenuCategoryId>('rice');
   const [itemName, setItemName] = useState('');
@@ -135,6 +142,11 @@ export default function PartnerMenuScreen() {
   const [itemPrice, setItemPrice] = useState('');
   const [itemImage, setItemImage] = useState('');
   const [isAvailable, setIsAvailable] = useState(true);
+  // The edited meal's live timed sold-out window, if it has one. Kept so that
+  // saving the form (say, a price change) leaves "back at 15:00" in place
+  // instead of either bringing the meal back early or making it sold out for
+  // good.
+  const [editingBackAt, setEditingBackAt] = useState<string | null>(null);
 
   const menu = useMemo(() => restaurant?.menu ?? [], [restaurant?.menu]);
   const totalMeals = useMemo(() => menu.reduce((sum, menuCategory) => sum + menuCategory.items.length, 0), [menu]);
@@ -155,6 +167,7 @@ export default function PartnerMenuScreen() {
     setItemPrice('');
     setItemImage('');
     setIsAvailable(true);
+    setEditingBackAt(null);
   };
 
   const handleSaveItem = async () => {
@@ -218,7 +231,15 @@ export default function PartnerMenuScreen() {
         categoryId,
         categoryLabel: normalizedCategory,
         image: itemImage.trim() || undefined,
-        isAvailable,
+        // Switch on: available, any window cleared. Switch off with a live
+        // timed window: keep the timed form (isAvailable true + the until,
+        // which the server stores as "sold out until then"). Switch off
+        // otherwise: sold out until turned back on.
+        ...(isAvailable
+          ? { isAvailable: true, unavailableUntil: null }
+          : editingBackAt
+            ? { isAvailable: true, unavailableUntil: editingBackAt }
+            : { isAvailable: false, unavailableUntil: null }),
       };
 
       if (categoryIndex >= 0) {
@@ -261,6 +282,7 @@ export default function PartnerMenuScreen() {
       id: string;
       image?: string;
       isAvailable?: boolean;
+      unavailableUntil?: string | null;
       name: string;
       price: number;
       categoryId?: string;
@@ -279,7 +301,10 @@ export default function PartnerMenuScreen() {
     setItemDescription(item.description ?? '');
     setItemPrice(String(item.price));
     setItemImage(item.image ?? '');
-    setIsAvailable(item.isAvailable !== false);
+    // Reflects whether it can be ordered NOW: a meal sold out until 15:00
+    // shows the switch off, not on.
+    setIsAvailable(!isItemCurrentlyUnavailable(item));
+    setEditingBackAt(getMenuItemBackAt(item)?.toISOString() ?? null);
   };
 
   const handleRemoveItem = async (categoryName: string, itemId: string) => {
@@ -340,21 +365,39 @@ export default function PartnerMenuScreen() {
     }
   };
 
-  // Task 16 (F2): the "two taps" action — one tap on "Sold out" / "Back in
-  // stock" flips this single item's availability via the dedicated
-  // partnerSetMenuItemAvailability RPC, without touching (or re-validating)
-  // any other item on the menu. Marking unavailable is always the
-  // indefinite, manual form here — it stays off until tapped again, no
-  // matter how long that takes. Restaurants that want a timed
-  // out-until-a-known-time window still get one for free: this same server
-  // action accepts an optional unavailableUntil, this screen just doesn't
-  // expose an extra tap for it.
-  const handleToggleItemAvailability = async (item: { id: string; name: string; isAvailable?: boolean; unavailableUntil?: string | null }) => {
+  // Task 16 (F2): "Sold out" / "Back in stock" flips this single item's
+  // availability via the dedicated partnerSetMenuItemAvailability RPC,
+  // without touching (or re-validating) any other item on the menu.
+  // "Back in stock" is one tap and clears any window. "Sold out" first asks
+  // for how long (SoldOutUntilSheet): until turned back on (manual), or a
+  // time after which it comes back on its own with no further action.
+  const handleToggleItemAvailability = (item: AvailabilityTarget) => {
+    if (isItemCurrentlyUnavailable(item)) {
+      void saveItemAvailability(item, { isAvailable: true });
+      return;
+    }
+
+    setSoldOutTarget(item);
+  };
+
+  const handleChooseSoldOutUntil = (unavailableUntil: string | null) => {
+    const item = soldOutTarget;
+    setSoldOutTarget(null);
+
+    if (item) {
+      void saveItemAvailability(item, { isAvailable: false, unavailableUntil });
+    }
+  };
+
+  const saveItemAvailability = async (
+    item: AvailabilityTarget,
+    change: { isAvailable: boolean; unavailableUntil?: string | null }
+  ) => {
     if (!restaurant?.id) {
       return;
     }
 
-    const nextIsAvailable = isItemCurrentlyUnavailable(item);
+    const nextIsAvailable = change.isAvailable;
     setTogglingItemId(item.id);
 
     try {
@@ -362,6 +405,7 @@ export default function PartnerMenuScreen() {
         isAvailable: nextIsAvailable,
         itemId: item.id,
         restaurantId: restaurant.id,
+        unavailableUntil: change.unavailableUntil ?? null,
       });
     } catch (nextError: any) {
       // Sticky, as errors default to: the row's label has not flipped, and
@@ -516,7 +560,11 @@ export default function PartnerMenuScreen() {
           <View style={styles.toggleRow}>
             <View style={styles.toggleCopy}>
               <Text style={styles.toggleLabel}>Available for ordering</Text>
-              <Text style={styles.toggleHint}>Turn this off if the meal is sold out or paused for now.</Text>
+              <Text style={styles.toggleHint}>
+                {!isAvailable && editingBackAt
+                  ? `Sold out for now. ${formatBackAtLabel(new Date(editingBackAt))} on its own.`
+                  : 'Turn this off if the meal is sold out or paused for now.'}
+              </Text>
             </View>
             <Switch
               style={switchControlStyle}
@@ -620,6 +668,11 @@ export default function PartnerMenuScreen() {
           ))}
         </View>
       </ScrollView>
+      <SoldOutUntilSheet
+        itemName={soldOutTarget?.name ?? null}
+        onClose={() => setSoldOutTarget(null)}
+        onChoose={handleChooseSoldOutUntil}
+      />
       {notice}
     </View>
   );

@@ -55,6 +55,7 @@ import {
 import { assertPaystackConfigured, resolvePaystackBankAccount } from '../paystack.ts';
 import { validatePolicyAcceptancePayload, recordPolicyAcceptance } from '../policyAcceptance.ts';
 import { loadDispatchWeights } from '../platformSettings.ts';
+import { normalizeSavedMenuItemAvailability, resolveMenuItemAvailabilityWrite } from '../availability.ts';
 import { broadcastRestaurantsChanged } from '../realtime.ts';
 import {
   DEFAULT_DELIVERY_TIME,
@@ -294,7 +295,15 @@ const normalizePartnerMenuInput = (menu: unknown) => {
           );
         }
 
-        const itemIsAvailable = itemRecord.isAvailable !== false;
+        // Preserved (not re-derived) so a full-menu save — editing one
+        // item's price, or removing another item, both round-trip the WHOLE
+        // menu through this normalizer — never silently clears a DIFFERENT
+        // item's timed sold-out window set via partnerSetMenuItemAvailability.
+        // The timed form is isAvailable TRUE + a future unavailableUntil (see
+        // resolveMenuItemAvailabilityWrite), so it must survive here; this
+        // used to null unavailableUntil whenever isAvailable was true, which
+        // wiped every live window on any menu save.
+        const itemAvailability = normalizeSavedMenuItemAvailability(itemRecord);
 
         return {
           categoryId,
@@ -302,17 +311,10 @@ const normalizePartnerMenuInput = (menu: unknown) => {
           description: itemDescription,
           id: itemId,
           image: sanitizeOptionalText(itemRecord.image),
-          isAvailable: itemIsAvailable,
+          isAvailable: itemAvailability.isAvailable,
           name: itemName,
           price: itemPrice,
-          // Preserved (not re-derived) so a full-menu save — editing one
-          // item's price, or removing another item, both round-trip the
-          // WHOLE menu through this normalizer — never silently clears a
-          // DIFFERENT item's timed unavailability set via the lightweight
-          // partnerSetMenuItemAvailability action. Forced to null whenever
-          // isAvailable is true, matching that action's own invariant: an
-          // available item never carries a stale unavailableUntil.
-          unavailableUntil: itemIsAvailable ? null : sanitizeOptionalText(itemRecord.unavailableUntil),
+          unavailableUntil: itemAvailability.unavailableUntil,
         };
       }),
     };
@@ -1114,25 +1116,20 @@ const partnerSetMenuItemAvailability: Handler = async ({ context, data }) => {
     fail(400, 'An isAvailable flag is required.');
   }
 
-  const isAvailable = data.isAvailable === true;
-  // The manual, indefinite form clears any stale unavailableUntil so a
-  // previously-timed window can never resurrect itself after a partner
-  // explicitly turns an item back on; the timed form requires a real,
-  // future, parseable timestamp.
-  let unavailableUntil: string | null = null;
-  if (!isAvailable) {
-    const rawUntil = sanitizeOptionalText(data.unavailableUntil);
-    if (rawUntil) {
-      const parsedMs = Date.parse(rawUntil);
-      if (Number.isNaN(parsedMs)) {
-        fail(400, 'unavailableUntil must be a valid date/time.');
-      }
-      if (parsedMs <= Date.now()) {
-        fail(400, 'unavailableUntil must be in the future.');
-      }
-      unavailableUntil = rawUntil;
-    }
+  // `markedAvailable` is what the partner asked for; the stored isAvailable
+  // can differ (a timed sold-out stores isAvailable TRUE + a future
+  // unavailableUntil — see resolveMenuItemAvailabilityWrite). Turning an item
+  // back on clears both fields, so an old window can never linger, and a
+  // timed window must parse, be in the future and be at most 7 days ahead.
+  const markedAvailable = data.isAvailable === true;
+  const availabilityWrite = resolveMenuItemAvailabilityWrite({
+    isAvailable: markedAvailable,
+    unavailableUntil: sanitizeOptionalText(data.unavailableUntil),
+  });
+  if (!availabilityWrite.ok) {
+    fail(400, availabilityWrite.error);
   }
+  const { isAvailable, unavailableUntil } = availabilityWrite.value;
 
   const existingRestaurant = await loadRestaurantById(restaurantId);
   if (!existingRestaurant.restaurant) {
@@ -1195,7 +1192,7 @@ const partnerSetMenuItemAvailability: Handler = async ({ context, data }) => {
 
   await createAuditEntry(
     context.uid,
-    isAvailable ? 'partner_menu_item_available' : 'partner_menu_item_unavailable',
+    markedAvailable ? 'partner_menu_item_available' : 'partner_menu_item_unavailable',
     'restaurant',
     restaurantId,
     { itemId, itemName, unavailableUntil }

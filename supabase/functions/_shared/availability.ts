@@ -92,6 +92,86 @@ export const isMenuItemAvailable = (
   return !isFutureTimestamp(item.unavailableUntil, now);
 };
 
+/** Longest timed sold-out window a partner can set (the app offers today/tomorrow). */
+export const MAX_MENU_ITEM_UNAVAILABLE_MS = 7 * 24 * 60 * 60 * 1000;
+// A request built on a phone whose clock runs a little fast must not bounce
+// off the 7-day ceiling it was offered against.
+const UNAVAILABLE_UNTIL_CLOCK_GRACE_MS = 5 * 60 * 1000;
+
+export type MenuItemAvailabilityWrite = {
+  isAvailable: boolean;
+  unavailableUntil: string | null;
+};
+
+export type MenuItemAvailabilityWriteResult =
+  | { ok: true; value: MenuItemAvailabilityWrite }
+  | { ok: false; error: string };
+
+/**
+ * What partnerSetMenuItemAvailability stores for a request.
+ *
+ *   - turning ON  -> { isAvailable: true,  unavailableUntil: null } (clears both)
+ *   - OFF, no until -> { isAvailable: false, unavailableUntil: null } (manual)
+ *   - OFF until T   -> { isAvailable: TRUE,  unavailableUntil: T }   (timed)
+ *
+ * The timed form deliberately stores isAvailable TRUE: isMenuItemAvailable
+ * lets `isAvailable === false` win over any timestamp, so storing false + T
+ * (what this action used to do) made a "sold out for an hour" meal sold out
+ * for good. T must parse, be in the future, and be at most 7 days ahead; it is
+ * stored normalised to ISO-8601 UTC.
+ */
+export const resolveMenuItemAvailabilityWrite = (
+  input: { isAvailable: boolean; unavailableUntil?: unknown },
+  now: Date = new Date()
+): MenuItemAvailabilityWriteResult => {
+  if (input.isAvailable) {
+    return { ok: true, value: { isAvailable: true, unavailableUntil: null } };
+  }
+
+  const rawUntil = typeof input.unavailableUntil === 'string' ? input.unavailableUntil.trim() : '';
+  if (!rawUntil) {
+    return { ok: true, value: { isAvailable: false, unavailableUntil: null } };
+  }
+
+  const untilMs = Date.parse(rawUntil);
+  if (Number.isNaN(untilMs)) {
+    return { ok: false, error: 'unavailableUntil must be a valid date/time.' };
+  }
+  if (untilMs <= now.getTime()) {
+    return { ok: false, error: 'unavailableUntil must be in the future.' };
+  }
+  if (untilMs > now.getTime() + MAX_MENU_ITEM_UNAVAILABLE_MS + UNAVAILABLE_UNTIL_CLOCK_GRACE_MS) {
+    return { ok: false, error: 'A meal can be marked sold out for at most 7 days. Use "until I turn it back on" for longer.' };
+  }
+
+  return { ok: true, value: { isAvailable: true, unavailableUntil: new Date(untilMs).toISOString() } };
+};
+
+/**
+ * The availability fields a full-menu save (upsertPartnerRestaurantMenu)
+ * stores for one item. Every save round-trips the WHOLE menu, so this must
+ * carry a DIFFERENT item's live timed window through untouched: an available
+ * item keeps a still-future unavailableUntil (the timed form) and drops an
+ * expired or malformed one; a manually-off item keeps whatever it had, which
+ * isMenuItemAvailable ignores anyway.
+ */
+export const normalizeSavedMenuItemAvailability = (
+  item: { isAvailable?: unknown; unavailableUntil?: unknown },
+  now: Date = new Date()
+): MenuItemAvailabilityWrite => {
+  const isAvailable = item.isAvailable !== false;
+  const rawUntil = typeof item.unavailableUntil === 'string' ? item.unavailableUntil.trim() : '';
+
+  if (!isAvailable) {
+    return { isAvailable, unavailableUntil: rawUntil || null };
+  }
+
+  return {
+    isAvailable,
+    unavailableUntil: isFutureTimestamp(rawUntil, now) ? new Date(Date.parse(rawUntil)).toISOString() : null,
+  };
+};
+
 /**
  * True when the restaurant itself is paused right now — `pausedUntil` is set
  * to a timestamp still in the future. Unset, past, or malformed `pausedUntil`

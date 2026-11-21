@@ -132,3 +132,123 @@ export const sortSoldOutLast = <T extends MenuItemAvailabilityFields>(
 
   return [...available, ...soldOut];
 };
+
+// ---------------------------------------------------------------------------
+// "Sold out until..." choices offered to a partner. The server
+// (resolveMenuItemAvailabilityWrite in supabase/functions/_shared/
+// availability.ts) is the authority on bounds: a future time, at most 7 days
+// ahead. These helpers only build times that satisfy it.
+// ---------------------------------------------------------------------------
+
+/** Mirrors the server's MAX_MENU_ITEM_UNAVAILABLE_MS. */
+export const MAX_SOLD_OUT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** Lagos opening-of-day hour used by "Until tomorrow morning". */
+export const TOMORROW_MORNING_HOUR = 8;
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/** The UTC instant for a Lagos wall-clock time `dayOffset` days from `now`'s Lagos date. */
+const lagosWallClockToDate = (now: Date, dayOffset: number, hour: number, minute: number): Date => {
+  const wallNow = toLagosWallClock(now);
+  const wallMs = Date.UTC(
+    wallNow.getUTCFullYear(),
+    wallNow.getUTCMonth(),
+    wallNow.getUTCDate() + dayOffset,
+    hour,
+    minute
+  );
+  return new Date(wallMs - LAGOS_OFFSET_MS);
+};
+
+/**
+ * 08:00 Lagos time on the NEXT Lagos calendar day. Deliberately the next day
+ * even just after midnight: "until tomorrow morning" tapped at 00:30 means the
+ * morning after the night the kitchen is in, as the owner specified.
+ */
+export const getNextLagosMorning = (now: Date = new Date(), hour = TOMORROW_MORNING_HOUR): Date =>
+  lagosWallClockToDate(now, 1, hour, 0);
+
+export type SoldOutUntilPresetId = 'manual' | 'oneHour' | 'threeHours' | 'tomorrowMorning';
+
+export type SoldOutUntilPreset = {
+  id: SoldOutUntilPresetId;
+  label: string;
+  /** "Back at 14:00", or what manual means, for the second line of the choice. */
+  detail: string;
+  /** ISO time to send as unavailableUntil; null is the manual (indefinite) form. */
+  unavailableUntil: string | null;
+};
+
+export const buildSoldOutUntilPresets = (now: Date = new Date()): SoldOutUntilPreset[] => {
+  const oneHour = new Date(now.getTime() + HOUR_MS);
+  const threeHours = new Date(now.getTime() + 3 * HOUR_MS);
+  const tomorrowMorning = getNextLagosMorning(now);
+
+  return [
+    {
+      id: 'manual',
+      label: 'Until I turn it back on',
+      detail: 'Stays sold out until you tap Back in stock',
+      unavailableUntil: null,
+    },
+    { id: 'oneHour', label: 'For 1 hour', detail: formatBackAtLabel(oneHour, now), unavailableUntil: oneHour.toISOString() },
+    {
+      id: 'threeHours',
+      label: 'For 3 hours',
+      detail: formatBackAtLabel(threeHours, now),
+      unavailableUntil: threeHours.toISOString(),
+    },
+    {
+      id: 'tomorrowMorning',
+      label: 'Until tomorrow morning',
+      detail: formatBackAtLabel(tomorrowMorning, now),
+      unavailableUntil: tomorrowMorning.toISOString(),
+    },
+  ];
+};
+
+export type PickedSoldOutDay = 'today' | 'tomorrow';
+
+/** Minute choices offered by "Pick a time". */
+export const PICKABLE_MINUTES = [0, 15, 30, 45] as const;
+
+/**
+ * The Lagos hours worth offering for a day: every hour tomorrow, and today
+ * only hours with at least one minute choice still in the future.
+ */
+export const getPickableHours = (day: PickedSoldOutDay, now: Date = new Date()): number[] => {
+  const hours = Array.from({ length: 24 }, (_, hour) => hour);
+  if (day === 'tomorrow') {
+    return hours;
+  }
+
+  const lastMinute = PICKABLE_MINUTES[PICKABLE_MINUTES.length - 1];
+  return hours.filter((hour) => lagosWallClockToDate(now, 0, hour, lastMinute).getTime() > now.getTime());
+};
+
+export type PickedSoldOutTimeResult = { ok: true; until: Date } | { ok: false; error: string };
+
+/** Validates a "Pick a time" choice (Lagos time, today or tomorrow). */
+export const resolvePickedSoldOutTime = (
+  day: PickedSoldOutDay,
+  hour: number,
+  minute: number,
+  now: Date = new Date()
+): PickedSoldOutTimeResult => {
+  if (!Number.isInteger(hour) || hour < 0 || hour > 23 || !Number.isInteger(minute) || minute < 0 || minute > 59) {
+    return { ok: false, error: 'Pick an hour and minutes.' };
+  }
+
+  const until = lagosWallClockToDate(now, day === 'tomorrow' ? 1 : 0, hour, minute);
+
+  if (until.getTime() <= now.getTime()) {
+    return { ok: false, error: 'That time has already passed today. Pick a later time, or tomorrow.' };
+  }
+
+  if (until.getTime() - now.getTime() > MAX_SOLD_OUT_WINDOW_MS) {
+    return { ok: false, error: 'Pick a time within the next 7 days.' };
+  }
+
+  return { ok: true, until };
+};

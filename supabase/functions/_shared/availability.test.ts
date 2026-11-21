@@ -1,5 +1,11 @@
 import { assertEquals } from 'jsr:@std/assert';
-import { isMenuItemAvailable, isStorePaused } from './availability.ts';
+import {
+  isMenuItemAvailable,
+  isStorePaused,
+  MAX_MENU_ITEM_UNAVAILABLE_MS,
+  normalizeSavedMenuItemAvailability,
+  resolveMenuItemAvailabilityWrite,
+} from './availability.ts';
 
 const NOW = new Date('2026-08-21T12:00:00.000Z');
 const PAST = '2026-08-21T11:00:00.000Z';
@@ -78,4 +84,91 @@ Deno.test('isStorePaused: a malformed pausedUntil never pauses the store', () =>
 
 Deno.test('isStorePaused: null restaurant is not paused', () => {
   assertEquals(isStorePaused(null, NOW), false);
+});
+
+// --- resolveMenuItemAvailabilityWrite ---
+
+Deno.test('resolveMenuItemAvailabilityWrite: turning on clears both fields', () => {
+  assertEquals(
+    resolveMenuItemAvailabilityWrite({ isAvailable: true, unavailableUntil: FUTURE }, NOW),
+    { ok: true, value: { isAvailable: true, unavailableUntil: null } }
+  );
+});
+
+Deno.test('resolveMenuItemAvailabilityWrite: off with no until is the manual form', () => {
+  assertEquals(
+    resolveMenuItemAvailabilityWrite({ isAvailable: false }, NOW),
+    { ok: true, value: { isAvailable: false, unavailableUntil: null } }
+  );
+  assertEquals(
+    resolveMenuItemAvailabilityWrite({ isAvailable: false, unavailableUntil: '  ' }, NOW),
+    { ok: true, value: { isAvailable: false, unavailableUntil: null } }
+  );
+});
+
+Deno.test('resolveMenuItemAvailabilityWrite: off until T stores the TIMED form (isAvailable true)', () => {
+  const result = resolveMenuItemAvailabilityWrite({ isAvailable: false, unavailableUntil: FUTURE }, NOW);
+  assertEquals(result, { ok: true, value: { isAvailable: true, unavailableUntil: FUTURE } });
+  // The stored write is unavailable now and auto-resumes once T passes.
+  if (result.ok) {
+    assertEquals(isMenuItemAvailable(result.value, NOW), false);
+    assertEquals(isMenuItemAvailable(result.value, new Date('2026-08-21T13:00:01.000Z')), true);
+  }
+});
+
+Deno.test('resolveMenuItemAvailabilityWrite: normalises the timestamp to ISO UTC', () => {
+  assertEquals(
+    resolveMenuItemAvailabilityWrite({ isAvailable: false, unavailableUntil: '2026-08-22T08:00:00+01:00' }, NOW),
+    { ok: true, value: { isAvailable: true, unavailableUntil: '2026-08-22T07:00:00.000Z' } }
+  );
+});
+
+Deno.test('resolveMenuItemAvailabilityWrite: rejects malformed, past and now', () => {
+  assertEquals(resolveMenuItemAvailabilityWrite({ isAvailable: false, unavailableUntil: 'soon' }, NOW).ok, false);
+  assertEquals(resolveMenuItemAvailabilityWrite({ isAvailable: false, unavailableUntil: PAST }, NOW).ok, false);
+  assertEquals(
+    resolveMenuItemAvailabilityWrite({ isAvailable: false, unavailableUntil: NOW.toISOString() }, NOW).ok,
+    false
+  );
+});
+
+Deno.test('resolveMenuItemAvailabilityWrite: caps the window at 7 days (plus clock grace)', () => {
+  const sevenDays = new Date(NOW.getTime() + MAX_MENU_ITEM_UNAVAILABLE_MS).toISOString();
+  const sevenDaysAndAnHour = new Date(NOW.getTime() + MAX_MENU_ITEM_UNAVAILABLE_MS + 60 * 60 * 1000).toISOString();
+  assertEquals(resolveMenuItemAvailabilityWrite({ isAvailable: false, unavailableUntil: sevenDays }, NOW).ok, true);
+  assertEquals(
+    resolveMenuItemAvailabilityWrite({ isAvailable: false, unavailableUntil: sevenDaysAndAnHour }, NOW).ok,
+    false
+  );
+});
+
+// --- normalizeSavedMenuItemAvailability ---
+
+Deno.test('normalizeSavedMenuItemAvailability: a full-menu save keeps a live timed window', () => {
+  assertEquals(
+    normalizeSavedMenuItemAvailability({ isAvailable: true, unavailableUntil: FUTURE }, NOW),
+    { isAvailable: true, unavailableUntil: FUTURE }
+  );
+});
+
+Deno.test('normalizeSavedMenuItemAvailability: drops an expired or malformed window on an available item', () => {
+  assertEquals(
+    normalizeSavedMenuItemAvailability({ isAvailable: true, unavailableUntil: PAST }, NOW),
+    { isAvailable: true, unavailableUntil: null }
+  );
+  assertEquals(
+    normalizeSavedMenuItemAvailability({ unavailableUntil: 'garbage' }, NOW),
+    { isAvailable: true, unavailableUntil: null }
+  );
+});
+
+Deno.test('normalizeSavedMenuItemAvailability: manual off is kept as sent', () => {
+  assertEquals(normalizeSavedMenuItemAvailability({ isAvailable: false }, NOW), {
+    isAvailable: false,
+    unavailableUntil: null,
+  });
+  assertEquals(normalizeSavedMenuItemAvailability({ isAvailable: false, unavailableUntil: PAST }, NOW), {
+    isAvailable: false,
+    unavailableUntil: PAST,
+  });
 });
