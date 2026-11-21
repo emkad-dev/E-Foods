@@ -18,6 +18,13 @@ type UploadRestaurantAssetInput = {
   kind: RestaurantAssetKind;
   ownerId: string;
   uri: string;
+  /**
+   * Prepended to the file name, e.g. "meal-" for menu photos. Meal photos
+   * live under covers/ because the bucket's INSERT policy only admits the
+   * logos/ and covers/ folders; a menu/ folder would need a storage policy
+   * migration.
+   */
+  fileNamePrefix?: string;
 };
 
 const getAssetMimeType = (uri: string) => {
@@ -114,7 +121,7 @@ const prepareAssetForUpload = async (uri: string, mimeType: string): Promise<Pre
   return { body: await readBytes(uri), mimeType };
 };
 
-export const uploadRestaurantAsset = async ({ kind, ownerId, uri }: UploadRestaurantAssetInput) => {
+export const uploadRestaurantAsset = async ({ kind, ownerId, uri, fileNamePrefix = '' }: UploadRestaurantAssetInput) => {
   const sourceMimeType = getAssetMimeType(uri);
 
   let prepared: PreparedAsset;
@@ -130,7 +137,7 @@ export const uploadRestaurantAsset = async ({ kind, ownerId, uri }: UploadRestau
   }
 
   const extension = getAssetExtension(prepared.mimeType);
-  const filePath = `${kind}/${ownerId}/${Date.now()}.${extension}`;
+  const filePath = `${kind}/${ownerId}/${fileNamePrefix}${Date.now()}.${extension}`;
 
   const { error } = await supabase.storage
     .from(RESTAURANT_ASSETS_BUCKET)

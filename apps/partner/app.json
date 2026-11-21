@@ -80,7 +80,7 @@
         "expo-image-picker",
         {
           "photosPermission": "FEASTY Partner uses your photo library so you can upload pictures of your restaurant and menu items.",
-          "cameraPermission": false,
+          "cameraPermission": "FEASTY Partner uses the camera to take photos of your meals.",
           "microphonePermission": false
         }
       ]

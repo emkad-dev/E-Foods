@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react';
 import {
+  Image,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -22,6 +23,8 @@ import {
 import { toUserMessage } from '../../../../packages/observability/src/userMessage';
 import LoadingSkeleton from '../../src/components/LoadingSkeleton';
 import SoldOutUntilSheet from '../../src/components/SoldOutUntilSheet';
+import { describeMealPhotoDenial, pickMealPhoto, type MealPhotoSource } from '../../src/services/mealPhotoPicker';
+import { uploadRestaurantAsset } from '../../src/services/restaurantAssetUpload';
 import { useAuth } from '../../src/contexts/AuthContext';
 import { usePartnerRestaurant } from '../../src/hooks/usePartnerRestaurant';
 import {
@@ -147,6 +150,46 @@ export default function PartnerMenuScreen() {
   // instead of either bringing the meal back early or making it sold out for
   // good.
   const [editingBackAt, setEditingBackAt] = useState<string | null>(null);
+  const [uploadingPhoto, setUploadingPhoto] = useState<MealPhotoSource | null>(null);
+
+  const handlePickMealPhoto = async (source: MealPhotoSource) => {
+    if (!user) {
+      showNotice({ tone: 'error', title: 'Session expired', message: 'Sign in again before uploading photos.' });
+      return;
+    }
+
+    try {
+      const picked = await pickMealPhoto(source);
+
+      if (picked.status === 'denied') {
+        showNotice({ tone: 'error', ...describeMealPhotoDenial(picked.source, picked.canAskAgain) });
+        return;
+      }
+
+      if (picked.status !== 'picked') {
+        return;
+      }
+
+      setUploadingPhoto(source);
+      // Same compression and size budget as every other restaurant image
+      // (imageBudget via uploadRestaurantAsset), whichever source it came from.
+      const publicUrl = await uploadRestaurantAsset({
+        kind: 'covers',
+        ownerId: user.uid,
+        uri: picked.uri,
+        fileNamePrefix: 'meal-',
+      });
+      setItemImage(publicUrl);
+    } catch (nextError: any) {
+      showNotice({
+        tone: 'error',
+        title: 'Upload failed',
+        message: toUserMessage(nextError, 'Unable to upload this photo right now.'),
+      });
+    } finally {
+      setUploadingPhoto(null);
+    }
+  };
 
   const menu = useMemo(() => restaurant?.menu ?? [], [restaurant?.menu]);
   const totalMeals = useMemo(() => menu.reduce((sum, menuCategory) => sum + menuCategory.items.length, 0), [menu]);
@@ -546,8 +589,40 @@ export default function PartnerMenuScreen() {
           </View>
 
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Image URL</Text>
-            <Text style={styles.fieldHint}>Optional, but helpful when you already have a good hosted photo for the dish.</Text>
+            <Text style={styles.fieldLabel}>Meal photo</Text>
+            <Text style={styles.fieldHint}>Optional, but meals with a clear photo sell better. Take one now or choose one you have.</Text>
+            {itemImage.trim() ? (
+              <Image source={{ uri: itemImage.trim() }} style={styles.photoPreview} accessibilityLabel="Meal photo preview" />
+            ) : null}
+            <View style={styles.photoActions}>
+              <TouchableOpacity
+                style={[styles.photoButton, uploadingPhoto ? styles.primaryButtonDisabled : null]}
+                onPress={() => handlePickMealPhoto('camera')}
+                disabled={uploadingPhoto !== null}
+                accessibilityRole="button"
+              >
+                <BusyLabel
+                  busy={uploadingPhoto === 'camera'}
+                  label="Take photo"
+                  busyLabel="Uploading..."
+                  textStyle={styles.photoButtonText}
+                />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.photoButton, uploadingPhoto ? styles.primaryButtonDisabled : null]}
+                onPress={() => handlePickMealPhoto('library')}
+                disabled={uploadingPhoto !== null}
+                accessibilityRole="button"
+              >
+                <BusyLabel
+                  busy={uploadingPhoto === 'library'}
+                  label="Choose from gallery"
+                  busyLabel="Uploading..."
+                  textStyle={styles.photoButtonText}
+                />
+              </TouchableOpacity>
+            </View>
+            <Text style={styles.fieldHint}>Or paste a link to a photo that is already online.</Text>
             <TextInput
               style={styles.input}
               placeholder="Example: https://yourcdn.com/meals/chicken-shawarma.jpg"
@@ -826,6 +901,35 @@ const styles = StyleSheet.create({
     marginTop: 8,
     paddingHorizontal: 14,
     paddingVertical: 13,
+  },
+  photoPreview: {
+    aspectRatio: 4 / 3,
+    backgroundColor: partnerTheme.surfaceMuted,
+    borderRadius: radius.lg,
+    marginTop: 8,
+    maxWidth: 320,
+    width: '100%',
+  },
+  photoActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
+    marginTop: 8,
+  },
+  photoButton: {
+    alignItems: 'center',
+    backgroundColor: partnerTheme.accentSoft,
+    borderRadius: radius.lg,
+    flexGrow: 1,
+    justifyContent: 'center',
+    minHeight: MIN_TAP_TARGET,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  photoButtonText: {
+    color: partnerTheme.accentStrong,
+    fontSize: 14,
+    fontWeight: '800',
   },
   textArea: {
     minHeight: 96,
