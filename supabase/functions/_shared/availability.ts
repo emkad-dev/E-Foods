@@ -36,6 +36,8 @@
 // public-catalog/catalog.test.ts that fails if the list filter and the
 // placement check ever disagree on the same item.
 
+import { MAX_SOLD_OUT_WINDOW_MS } from '../../../packages/domain/src/menuItemAvailability.ts';
+
 export type MenuItemAvailabilityInput = {
   isAvailable?: unknown;
   unavailableUntil?: unknown;
@@ -92,8 +94,12 @@ export const isMenuItemAvailable = (
   return !isFutureTimestamp(item.unavailableUntil, now);
 };
 
-/** Longest timed sold-out window a partner can set (the app offers today/tomorrow). */
-export const MAX_MENU_ITEM_UNAVAILABLE_MS = 7 * 24 * 60 * 60 * 1000;
+/**
+ * Longest timed sold-out window a partner can set (the app offers
+ * today/tomorrow). Imported from the shared domain module the partner app
+ * builds its choices from, so the two cannot drift apart.
+ */
+export const MAX_MENU_ITEM_UNAVAILABLE_MS = MAX_SOLD_OUT_WINDOW_MS;
 // A request built on a phone whose clock runs a little fast must not bounce
 // off the 7-day ceiling it was offered against.
 const UNAVAILABLE_UNTIL_CLOCK_GRACE_MS = 5 * 60 * 1000;
@@ -152,7 +158,7 @@ export const resolveMenuItemAvailabilityWrite = (
  * stores for one item. Every save round-trips the WHOLE menu, so this must
  * carry a DIFFERENT item's live timed window through untouched: an available
  * item keeps a still-future unavailableUntil (the timed form) and drops an
- * expired or malformed one; a manually-off item keeps whatever it had, which
+ * expired, malformed or over-7-day one; a manually-off item keeps whatever it had, which
  * isMenuItemAvailable ignores anyway.
  */
 export const normalizeSavedMenuItemAvailability = (
@@ -166,9 +172,16 @@ export const normalizeSavedMenuItemAvailability = (
     return { isAvailable, unavailableUntil: rawUntil || null };
   }
 
+  // Same ceiling as the single-item action: a window further out than 7 days
+  // (plus clock grace) could only come from a hand-built request, so it is
+  // dropped rather than letting a full-menu save smuggle in a long hide.
+  const untilMs = isFutureTimestamp(rawUntil, now) ? Date.parse(rawUntil) : null;
+  const withinCap =
+    untilMs !== null && untilMs <= now.getTime() + MAX_MENU_ITEM_UNAVAILABLE_MS + UNAVAILABLE_UNTIL_CLOCK_GRACE_MS;
+
   return {
     isAvailable,
-    unavailableUntil: isFutureTimestamp(rawUntil, now) ? new Date(Date.parse(rawUntil)).toISOString() : null,
+    unavailableUntil: withinCap ? new Date(untilMs as number).toISOString() : null,
   };
 };
 

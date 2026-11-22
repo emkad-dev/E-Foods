@@ -6,6 +6,7 @@ import {
   normalizeSavedMenuItemAvailability,
   resolveMenuItemAvailabilityWrite,
 } from './availability.ts';
+import { MAX_SOLD_OUT_WINDOW_MS } from '../../../packages/domain/src/menuItemAvailability.ts';
 
 const NOW = new Date('2026-08-21T12:00:00.000Z');
 const PAST = '2026-08-21T11:00:00.000Z';
@@ -171,4 +172,22 @@ Deno.test('normalizeSavedMenuItemAvailability: manual off is kept as sent', () =
     isAvailable: false,
     unavailableUntil: PAST,
   });
+});
+
+Deno.test('normalizeSavedMenuItemAvailability: drops a window beyond the 7-day cap (plus grace)', () => {
+  const sevenDays = new Date(NOW.getTime() + MAX_MENU_ITEM_UNAVAILABLE_MS).toISOString();
+  const tooFar = new Date(NOW.getTime() + MAX_MENU_ITEM_UNAVAILABLE_MS + 60 * 60 * 1000).toISOString();
+  assertEquals(normalizeSavedMenuItemAvailability({ isAvailable: true, unavailableUntil: sevenDays }, NOW), {
+    isAvailable: true,
+    unavailableUntil: sevenDays,
+  });
+  assertEquals(normalizeSavedMenuItemAvailability({ isAvailable: true, unavailableUntil: tooFar }, NOW), {
+    isAvailable: true,
+    unavailableUntil: null,
+  });
+});
+
+Deno.test('MAX_MENU_ITEM_UNAVAILABLE_MS matches the app-side cap and is 7 days', () => {
+  assertEquals(MAX_MENU_ITEM_UNAVAILABLE_MS, MAX_SOLD_OUT_WINDOW_MS);
+  assertEquals(MAX_MENU_ITEM_UNAVAILABLE_MS, 7 * 24 * 60 * 60 * 1000);
 });
