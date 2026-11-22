@@ -74,6 +74,15 @@ import {
   toOrderSnapshotResponse,
   type CustomerOrderRow,
 } from '../orders.ts';
+import {
+  buildInProgressDeliveries,
+  chunk,
+  IN_PROGRESS_ASSIGNMENT_CHUNK,
+  IN_PROGRESS_ORDER_LIMIT,
+  RIDER_HELD_ORDER_STATUSES,
+  type InProgressAssignmentInput,
+  type InProgressOrderInput,
+} from '../dispatchInProgress.ts';
 import { resolvePayoutActivationPlan } from '../partnerPayoutActivation.ts';
 import { createPaystackSubaccount, resolvePaystackBankAccount } from '../paystack.ts';
 import { loadRiskEvents, type RiskEventRow } from '../riskEvents.ts';
@@ -2234,7 +2243,12 @@ const adminGetDispatchOpsView: Handler = async ({ context }) => {
 
   const since24h = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
 
-  const [assignmentsResult, sosResult] = await Promise.all([
+  // Open delivery orders for the "On the road now" list. Started inside the
+  // same Promise.all as the SOS reads (no added latency on the nav poll) and
+  // restricted to delivery orders: pickup orders never hold a rider. SQL narrows
+  // to rider-held statuses; the exact normalized terminal filter + join happen
+  // in buildInProgressDeliveries.
+  const [assignmentsResult, sosResult, openOrdersResult] = await Promise.all([
     serviceClient
       .from('DeliveryAssignment')
       .select('orderId,courierId,courierName,assignedAt,dispatchOwnerId')
@@ -2247,6 +2261,17 @@ const adminGetDispatchOpsView: Handler = async ({ context }) => {
       .gte('createdAt', since24h)
       .order('createdAt', { ascending: false })
       .limit(50),
+    serviceClient
+      .from('CustomerOrder')
+      .select('id,status,restaurantName,updatedAt', { count: 'exact' })
+      .eq('fulfillmentType', 'delivery')
+      .in('status', [...RIDER_HELD_ORDER_STATUSES])
+      .order('updatedAt', { ascending: false })
+      // Safety net only: far above any realistic number of simultaneous
+      // deliveries. If it is ever exceeded, keep the most recently updated
+      // (live) rows rather than long-stale ones; the exact total is returned
+      // as inProgressTotal so the page can say rows were left out.
+      .limit(IN_PROGRESS_ORDER_LIMIT),
   ]);
 
   if (assignmentsResult.error) {
@@ -2256,9 +2281,40 @@ const adminGetDispatchOpsView: Handler = async ({ context }) => {
     throw new Error(sosResult.error.message);
   }
 
+  // The in-progress list is an add-on: if any of its reads fail, log it
+  // server-side and OMIT `inProgress` (the page shows "Not available yet")
+  // rather than failing the RPC, which would also take down the SOS card and
+  // the nav SOS badge.
+  let inProgress: ReturnType<typeof buildInProgressDeliveries> | undefined;
+  let inProgressTotal: number | undefined;
+  try {
+    if (openOrdersResult.error) {
+      throw new Error(openOrdersResult.error.message);
+    }
+    const openOrders = (openOrdersResult.data ?? []) as InProgressOrderInput[];
+    let inProgressAssignments: InProgressAssignmentInput[] = [];
+    // Batched so 500 uuids never build one very long request URL.
+    for (const ids of chunk(openOrders.map((order) => order.id), IN_PROGRESS_ASSIGNMENT_CHUNK)) {
+      const inProgressAssignmentsResult = await serviceClient
+        .from('DeliveryAssignment')
+        .select('orderId,courierId,courierName,assignedAt')
+        .in('orderId', ids);
+      if (inProgressAssignmentsResult.error) {
+        throw new Error(inProgressAssignmentsResult.error.message);
+      }
+      inProgressAssignments.push(...((inProgressAssignmentsResult.data ?? []) as InProgressAssignmentInput[]));
+    }
+    inProgress = buildInProgressDeliveries(openOrders, inProgressAssignments);
+    if (typeof openOrdersResult.count === 'number') inProgressTotal = openOrdersResult.count;
+  } catch (error) {
+    console.error('Dispatch in-progress lookup failed; omitting inProgress.', error);
+  }
+
   return json(200, {
     data: {
       activeAssignments: assignmentsResult.data ?? [],
+      ...(inProgress ? { inProgress } : {}),
+      ...(inProgress && inProgressTotal !== undefined ? { inProgressTotal } : {}),
       sosEvents: sosResult.data ?? [],
     },
   });

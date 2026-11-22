@@ -4,12 +4,16 @@ import ErrorBanner from '../components/ErrorBanner';
 import KpiCard from '../components/KpiCard';
 import { SkeletonRows } from '../components/Skeleton';
 import StatusBadge from '../components/StatusBadge';
-import { distinctOwner, summarizeRoster } from '../lib/dispatchSummary';
+import { courierLabel, distinctOwner, summarizeRoster } from '../lib/dispatchSummary';
 import { formatCurrency, formatDateTime, formatNumber, humanizeStatus } from '../lib/format';
 import { usePolledRpc } from '../lib/usePolledRpc';
 import { resolveViewState } from '../lib/viewState';
 import { getAdminDispatchOpsView, getAdminRiderPayouts, getAdminRiderRoster } from '../services/platformReads';
-import type { AdminTone } from '../theme/tones';
+import { getOrderTone, type AdminTone } from '../theme/tones';
+
+// Orders the server looks at for "On the road now" (IN_PROGRESS_ORDER_LIMIT in
+// supabase/functions/_shared/dispatchInProgress.ts).
+const IN_PROGRESS_ORDER_LIMIT = 500;
 
 const ID_STYLE: React.CSSProperties = { fontFamily: 'monospace', fontSize: '12px' };
 
@@ -53,7 +57,7 @@ export default function DispatchPage() {
 
   const riderLabelFor = (uid: string | null) => {
     const rider = uid ? (roster.data?.riders.find((entry) => entry.id === uid) ?? null) : null;
-    return { rider, label: rider?.displayName ?? uid?.slice(-6).toUpperCase() ?? 'Unknown rider' };
+    return { rider, label: uid ? courierLabel(rider?.displayName, uid) : 'Unknown rider' };
   };
 
   return (
@@ -356,6 +360,65 @@ export default function DispatchPage() {
           )}
         </div>
 
+        {/* Every delivery still with a rider, oldest assignment first (the
+            longest on the road is the likeliest to be stuck). `inProgress` is
+            missing from an older server during a deploy, in which case the
+            card says so instead of claiming there are none. */}
+        <div className="card">
+          <div className="card-title-row">
+            <h3 className="card-title">On the road now</h3>
+            <span className="muted">Rider assigned, not yet delivered · oldest first</span>
+          </div>
+          {opsState === 'ready' &&
+          ops.data!.inProgress !== undefined &&
+          typeof ops.data!.inProgressTotal === 'number' &&
+          ops.data!.inProgressTotal > IN_PROGRESS_ORDER_LIMIT ? (
+            <p className="muted">
+              Showing the {IN_PROGRESS_ORDER_LIMIT} most recently updated of{' '}
+              {formatNumber(ops.data!.inProgressTotal)} open rider orders.
+            </p>
+          ) : null}
+
+          {opsState === 'loading' ? (
+            <SkeletonRows count={3} />
+          ) : opsState === 'ready' && ops.data!.inProgress === undefined ? (
+            <p className="muted">Not available yet</p>
+          ) : opsState === 'empty' || (opsState === 'ready' && ops.data!.inProgress!.length === 0) ? (
+            <EmptyState title="No deliveries in progress" body="No order is with a FEASTY rider right now." />
+          ) : opsState === 'ready' ? (
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>Order</th>
+                    <th>Status</th>
+                    <th>Restaurant</th>
+                    <th>Courier</th>
+                    <th>Assigned at</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {ops.data!.inProgress!.map((row) => (
+                    <tr key={row.orderId}>
+                      <td>
+                        <Link to={`/orders/${encodeURIComponent(row.orderId)}`} style={ID_STYLE}>
+                          #{row.orderId.slice(-8).toUpperCase()}
+                        </Link>
+                      </td>
+                      <td>
+                        <StatusBadge label={humanizeStatus(row.status)} tone={getOrderTone(row.status)} />
+                      </td>
+                      <td>{row.restaurantName ?? '—'}</td>
+                      <td>{courierLabel(row.courierName, row.courierId)}</td>
+                      <td className="muted">{formatDateTime(row.assignedAt)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </div>
+
         {/* Titled "Active assignments" before, but the read is the 50 most
             recent assignments in any state, delivered ones included, and it
             carries no order status to tell them apart. The title now says what
@@ -392,7 +455,7 @@ export default function DispatchPage() {
                           </Link>
                         </td>
                         <td>
-                          {row.courierName ?? row.courierId?.slice(-6).toUpperCase() ?? '—'}
+                          {courierLabel(row.courierName, row.courierId)}
                           {owner ? (
                             <div className="muted">Owner: {riderLabelFor(owner).label}</div>
                           ) : null}
