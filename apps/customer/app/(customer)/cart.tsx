@@ -26,6 +26,7 @@ import {
 import { trackAnalyticsEvent } from '../../../../packages/observability/src/analytics';
 import { toUserMessage } from '../../../../packages/observability/src/userMessage';
 import { WAT_OFFSET_MS, buildScheduleSlots, type ScheduleSlotDay } from '../../src/domain/scheduleSlots';
+import { findSoldOutItemIds } from '../../../../packages/domain/src/menuItemAvailability';
 import { getRestaurantDetail } from '../../src/services/publicRestaurantReadModel';
 import { supabase } from '../../src/services/supabase/config';
 import { customerTheme } from '../../src/theme/palette';
@@ -255,11 +256,26 @@ export default function CartScreen() {
   });
   const basketSupportsDelivery = restaurantSummaries.length > 0 && restaurantSummaries.every((group) => group.supportsDelivery);
   const basketSupportsPickup = restaurantSummaries.length > 0 && restaurantSummaries.every((group) => group.supportsPickup);
+  // Lines whose meal has sold out since it went into the cart (manual or a
+  // still-running timed window). The server would refuse the order, so the
+  // line says so and checkout waits until it is removed.
+  const soldOutCartItemIds = useMemo(() => {
+    const ids = new Set<string>();
+    restaurantGroups.forEach((group) => {
+      findSoldOutItemIds(
+        restaurantsById[group.restaurantId]?.menu,
+        group.items.map((item) => item.id)
+      ).forEach((id) => ids.add(id));
+    });
+    return ids;
+  }, [restaurantGroups, restaurantsById]);
   const checkoutBlockedReason = !isCovered
     ? COVERAGE_COMING_SOON_COPY
     : !allRestaurantsLoaded
       ? 'Loading restaurant details...'
-      : restaurantSummaries.find((group) => group.warning)?.warning ?? null;
+      : soldOutCartItemIds.size > 0
+        ? 'A meal in your cart has sold out. Remove it to continue.'
+        : restaurantSummaries.find((group) => group.warning)?.warning ?? null;
   const promoEligible = !isMixedBasket && restaurantSummaries.length === 1 && Boolean(primaryRestaurantId) && allRestaurantsLoaded;
   // Single source of truth for the code checkout will actually submit. The
   // server resolves an automatic offer ONLY when no code is sent at all, so the
@@ -649,6 +665,8 @@ export default function CartScreen() {
     <View style={styles.container}>
       <FlatList
         data={items}
+        // Rows read soldOutCartItemIds, which changes without `items` changing.
+        extraData={soldOutCartItemIds}
         keyExtractor={(item) => item.id}
         ListHeaderComponent={
           <View style={styles.heroCard}>
@@ -662,12 +680,17 @@ export default function CartScreen() {
           </View>
         }
         renderItem={({ item }) => (
-          <View style={styles.itemCard}>
+          <View style={[styles.itemCard, soldOutCartItemIds.has(item.id) ? styles.itemCardSoldOut : null]}>
             <View style={styles.itemCopy}>
               <Text style={styles.itemName}>{item.name}</Text>
               <Text style={styles.itemMeta}>
                 {formatMoney(item.price)} each{isMixedBasket ? ` · ${item.restaurantName}` : ''}
               </Text>
+              {soldOutCartItemIds.has(item.id) ? (
+                <Text style={styles.itemSoldOut} role="alert">
+                  Sold out: remove to continue
+                </Text>
+              ) : null}
             </View>
 
             <View style={styles.itemActions}>
@@ -1184,6 +1207,16 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     marginBottom: 10,
     padding: 14,
+  },
+  itemCardSoldOut: {
+    backgroundColor: customerTheme.surfaceMuted,
+    borderColor: customerTheme.warningText,
+  },
+  itemSoldOut: {
+    color: customerTheme.warningText,
+    fontSize: 12,
+    fontWeight: '800',
+    marginTop: 4,
   },
   itemCopy: {
     marginBottom: 10,

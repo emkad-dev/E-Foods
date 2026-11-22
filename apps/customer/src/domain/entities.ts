@@ -101,6 +101,8 @@ export interface MenuItemDocument extends DocumentData {
   categoryLabel?: string;
   category?: string;
   isAvailable?: boolean;
+  /** Timed sold-out: unorderable until this ISO time, then back on its own. */
+  unavailableUntil?: string | null;
   modifierGroups?: ModifierGroupDocument[] | null;
 }
 

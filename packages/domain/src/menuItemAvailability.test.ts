@@ -16,6 +16,7 @@ import {
   getPickableHours,
   MAX_SOLD_OUT_WINDOW_MS,
   resolvePickedSoldOutTime,
+  findSoldOutItemIds,
 } from './menuItemAvailability.ts';
 
 // 12:00 UTC = 13:00 in Lagos.
@@ -158,4 +159,23 @@ test('getPickableHours drops hours already gone today and keeps all of tomorrow'
   assert.equal(getPickableHours('tomorrow', NOW).length, 24);
   // 23:50 Lagos: nothing left today.
   assert.deepEqual(getPickableHours('today', new Date('2026-11-21T22:50:00.000Z')), []);
+});
+
+test('findSoldOutItemIds reports only listed meals that are sold out now', () => {
+  const menu = [
+    {
+      items: [
+        { id: 'a' },
+        { id: 'b', isAvailable: false },
+        { id: 'c', unavailableUntil: FUTURE },
+        { id: 'd', unavailableUntil: PAST },
+      ],
+    },
+    { items: null },
+  ];
+
+  assert.deepEqual([...findSoldOutItemIds(menu, ['a', 'b', 'c', 'd', 'gone'], NOW)].sort(), ['b', 'c']);
+  // Only the ids asked about.
+  assert.deepEqual([...findSoldOutItemIds(menu, ['a', 'c'], NOW)], ['c']);
+  assert.equal(findSoldOutItemIds(undefined, ['a'], NOW).size, 0);
 });

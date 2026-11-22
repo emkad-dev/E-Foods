@@ -261,3 +261,29 @@ export const resolvePickedSoldOutTime = (
 
   return { ok: true, until };
 };
+
+type MenuLike = readonly { items?: readonly ({ id?: string } & MenuItemAvailabilityFields)[] | null }[] | null | undefined;
+
+/**
+ * The ids, among `itemIds`, of meals that are sold out right now on `menu`.
+ * A meal the menu no longer lists is not reported here (that is a different
+ * problem, with its own message); only one it lists as sold out is.
+ */
+export const findSoldOutItemIds = (
+  menu: MenuLike,
+  itemIds: readonly string[],
+  now: Date = new Date()
+): Set<string> => {
+  const wanted = new Set(itemIds);
+  const soldOut = new Set<string>();
+
+  (menu ?? []).forEach((category) => {
+    (category?.items ?? []).forEach((item) => {
+      if (item?.id && wanted.has(item.id) && isMenuItemSoldOut(item, now)) {
+        soldOut.add(item.id);
+      }
+    });
+  });
+
+  return soldOut;
+};
