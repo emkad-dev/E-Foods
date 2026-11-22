@@ -26,10 +26,19 @@ const PICKER_OPTIONS: ImagePicker.ImagePickerOptions = {
  * file chooser; both permission calls resolve granted there.
  */
 export const pickMealPhoto = async (source: MealPhotoSource): Promise<MealPhotoPickResult> => {
-  const permission =
-    source === 'camera'
-      ? await ImagePicker.requestCameraPermissionsAsync()
-      : await ImagePicker.requestMediaLibraryPermissionsAsync();
+  // Partner builds before versionCode 21 strip CAMERA from the manifest, and an
+  // over-the-air update can still bring this code to them: Android then refuses
+  // (or the call throws) without ever showing a prompt. Treat that as a denial
+  // that cannot be asked again, so the notice points to the Play update.
+  let permission: { granted: boolean; canAskAgain: boolean };
+  try {
+    permission =
+      source === 'camera'
+        ? await ImagePicker.requestCameraPermissionsAsync()
+        : await ImagePicker.requestMediaLibraryPermissionsAsync();
+  } catch {
+    return { status: 'denied', source, canAskAgain: false };
+  }
 
   if (!permission.granted) {
     return { status: 'denied', source, canAskAgain: permission.canAskAgain };
@@ -51,7 +60,7 @@ export const describeMealPhotoDenial = (source: MealPhotoSource, canAskAgain: bo
       title: 'Camera access blocked',
       message: canAskAgain
         ? 'Allow camera access to take a photo of this meal, or choose one from your gallery instead.'
-        : 'Turn on camera access for FEASTY Partner in your phone Settings to take meal photos, or choose one from your gallery instead.',
+        : 'Camera not available. Update FEASTY Partner from Google Play, or turn on camera access in your phone Settings. You can choose a photo from your gallery instead.',
     };
   }
 
