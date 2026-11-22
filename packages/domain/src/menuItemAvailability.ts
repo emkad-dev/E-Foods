@@ -162,12 +162,21 @@ const lagosWallClockToDate = (now: Date, dayOffset: number, hour: number, minute
 };
 
 /**
- * 08:00 Lagos time on the NEXT Lagos calendar day. Deliberately the next day
- * even just after midnight: "until tomorrow morning" tapped at 00:30 means the
- * morning after the night the kitchen is in, as the owner specified.
+ * Before this Lagos hour, "tomorrow morning" still means THIS morning: a
+ * kitchen closing up just after midnight is talking about the coming 08:00,
+ * not the one a whole day later.
  */
-export const getNextLagosMorning = (now: Date = new Date(), hour = TOMORROW_MORNING_HOUR): Date =>
-  lagosWallClockToDate(now, 1, hour, 0);
+export const SAME_DAY_MORNING_CUTOFF_HOUR = 5;
+
+/**
+ * The next sensible 08:00 Lagos time for "Until tomorrow morning": 08:00
+ * today when it is before 05:00 in Lagos (the small hours still belong to the
+ * night before), otherwise 08:00 on the next Lagos day.
+ */
+export const getNextLagosMorning = (now: Date = new Date(), hour = TOMORROW_MORNING_HOUR): Date => {
+  const lagosHour = toLagosWallClock(now).getUTCHours();
+  return lagosWallClockToDate(now, lagosHour < SAME_DAY_MORNING_CUTOFF_HOUR ? 0 : 1, hour, 0);
+};
 
 export type SoldOutUntilPresetId = 'manual' | 'oneHour' | 'threeHours' | 'tomorrowMorning';
 

@@ -93,11 +93,17 @@ test('sortSoldOutLast keeps each group in its original order', () => {
 
 // --- "Sold out until..." choices ---
 
-test('getNextLagosMorning is 08:00 Lagos (07:00 UTC) on the next Lagos day', () => {
+test('getNextLagosMorning is the next sensible 08:00 Lagos (07:00 UTC)', () => {
   // 13:00 Lagos on the 21st -> 08:00 Lagos on the 22nd.
   assert.equal(getNextLagosMorning(NOW).toISOString(), '2026-11-22T07:00:00.000Z');
-  // 23:30 UTC on the 21st is 00:30 on the 22nd in Lagos -> the 23rd.
-  assert.equal(getNextLagosMorning(new Date('2026-11-21T23:30:00.000Z')).toISOString(), '2026-11-23T07:00:00.000Z');
+  // 00:30 Lagos on the 22nd (23:30 UTC on the 21st) -> 08:00 that same morning.
+  assert.equal(getNextLagosMorning(new Date('2026-11-21T23:30:00.000Z')).toISOString(), '2026-11-22T07:00:00.000Z');
+  // 04:59 Lagos on the 22nd -> still this morning.
+  assert.equal(getNextLagosMorning(new Date('2026-11-22T03:59:00.000Z')).toISOString(), '2026-11-22T07:00:00.000Z');
+  // 05:00 Lagos on the 22nd -> the cutoff: the next day's 08:00.
+  assert.equal(getNextLagosMorning(new Date('2026-11-22T04:00:00.000Z')).toISOString(), '2026-11-23T07:00:00.000Z');
+  // 23:30 Lagos on the 21st (22:30 UTC) -> 08:00 on the 22nd.
+  assert.equal(getNextLagosMorning(new Date('2026-11-21T22:30:00.000Z')).toISOString(), '2026-11-22T07:00:00.000Z');
   // 22:59 UTC is still the 21st in Lagos (23:59) -> the 22nd.
   assert.equal(getNextLagosMorning(new Date('2026-11-21T22:59:00.000Z')).toISOString(), '2026-11-22T07:00:00.000Z');
   // Month and year rollover.
