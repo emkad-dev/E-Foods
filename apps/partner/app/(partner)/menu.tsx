@@ -727,8 +727,9 @@ export default function PartnerMenuScreen() {
                       ) : null}
                       <Text style={[styles.itemName, itemUnavailable ? styles.itemNameSoldOut : null]}>{item.name}</Text>
                       <Text style={styles.itemInfo}>
-                        ₦{item.price.toFixed(2)} | {item.categoryLabel ?? menuCategory.category} |{' '}
-                        {itemUnavailable ? 'Sold out' : 'Available'}
+                        {/* A sold-out row already carries the badge above. */}
+                        ₦{item.price.toFixed(2)} | {item.categoryLabel ?? menuCategory.category}
+                        {itemUnavailable ? '' : ' | Available'}
                       </Text>
                       {item.description ? <Text style={styles.itemDescription}>{item.description}</Text> : null}
                     </View>
