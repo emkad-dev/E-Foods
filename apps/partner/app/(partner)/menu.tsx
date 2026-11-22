@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Image,
   RefreshControl,
@@ -150,6 +150,26 @@ export default function PartnerMenuScreen() {
   // instead of either bringing the meal back early or making it sold out for
   // good.
   const [editingBackAt, setEditingBackAt] = useState<string | null>(null);
+
+  // A timed window can end while the form is open. The server then treats the
+  // meal as available, so the switch flips on at that moment: saving must
+  // never contradict what the switch shows.
+  useEffect(() => {
+    if (!editingBackAt) {
+      return;
+    }
+
+    const delayMs = Math.min(Math.max(Date.parse(editingBackAt) - Date.now(), 0), 86_400_000);
+    const timer = setTimeout(() => {
+      if (Date.parse(editingBackAt) <= Date.now()) {
+        setEditingBackAt(null);
+        setIsAvailable(true);
+      }
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [editingBackAt]);
+
   const [uploadingPhoto, setUploadingPhoto] = useState<MealPhotoSource | null>(null);
 
   const handlePickMealPhoto = async (source: MealPhotoSource) => {
