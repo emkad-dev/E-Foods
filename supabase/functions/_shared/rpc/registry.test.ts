@@ -219,8 +219,8 @@ const stubDomain = (name: string, actions: readonly string[]): RpcDomain<TestCon
 const DOMAIN_ACTION_LISTS: Array<[string, readonly string[], number]> = [
   ['orders', ORDER_ACTIONS, 15],
   ['dispatch', DISPATCH_ACTIONS, 17],
-  ['partner', PARTNER_ACTIONS, 19],
-  ['admin', ADMIN_ACTIONS, 40],
+  ['partner', PARTNER_ACTIONS, 20],
+  ['admin', ADMIN_ACTIONS, 41],
   ['account', ACCOUNT_ACTIONS, 20],
 ];
 

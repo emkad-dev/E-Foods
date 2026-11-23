@@ -115,6 +115,7 @@ const SERVER_PUSHES: Array<{ app: string; type: string; status?: string; expecte
   { app: 'partner', type: 'order_update', status: 'picked_up', expected: CHIME_UPDATES, note: 'rider picked up' },
   { app: 'partner', type: 'order_update', expected: CHIME_UPDATES, note: 'unpaid order expired' },
   { app: 'partner', type: 'application_reviewed', status: 'approved', expected: CHIME_UPDATES, note: 'application' },
+  { app: 'partner', type: 'restaurant_publish_rejected', status: 'sent_back', expected: CHIME_UPDATES, note: 'sent back for changes' },
   { app: 'partner', type: 'staff_access', expected: CHIME_UPDATES, note: 'access changed' },
   { app: 'partner', type: 'queue_notification', expected: CHIME_UPDATES, note: 'queued notice' },
   // Dispatch: offers -> urgent; everything else -> chime.
