@@ -176,6 +176,13 @@ export interface RestaurantDocument extends DocumentData {
   approvalStatus?: 'pending' | 'approved' | 'unpublished' | string;
   approvedAt?: string | null;
   approvedByUid?: string | null;
+  /**
+   * Set while an admin has sent this unpublished restaurant back to its owner
+   * for changes (packages/domain/src/publishRejection.ts). Partner and admin
+   * restaurant reads only; null once the owner taps Send for review or the
+   * restaurant is published.
+   */
+  publishRejection?: { reason: string; rejectedAt: string } | null;
   /** Paystack subaccount that receives this restaurant's settlement split. */
   paystackSubaccountCode?: string | null;
   menu?: MenuCategoryDocument[] | null;

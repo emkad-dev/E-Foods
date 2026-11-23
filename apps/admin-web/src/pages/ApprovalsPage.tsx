@@ -6,7 +6,12 @@ import RestaurantRating from '../components/RestaurantRating';
 import { SkeletonRows } from '../components/Skeleton';
 import StatusBadge from '../components/StatusBadge';
 import WinLabel from '../components/WinLabel';
-import { partnerApproveBlockedReason, publishBlockedReason } from '../lib/approvalGates';
+import {
+  partnerApproveBlockedReason,
+  publishBlockedReason,
+  readSendBackReason,
+  splitPublishingRestaurants,
+} from '../lib/approvalGates';
 import { useRefreshNavCounts } from '../contexts/NavCountsContext';
 import { useSnapshot } from '../contexts/SnapshotContext';
 import { formatDateTime } from '../lib/format';
@@ -16,6 +21,7 @@ import { countNewSince, isNewSince, useLastVisit } from '../lib/lastVisit';
 import { usePolledRpc } from '../lib/usePolledRpc';
 import {
   reviewDispatchApplication,
+  rejectRestaurantPublish,
   reviewPartnerApplication,
   setRestaurantPublished,
 } from '../services/approvalActions';
@@ -186,7 +192,7 @@ export default function ApprovalsPage() {
       return seen.includes(document) ? previous : { ...previous, [applicationId]: [...seen, document] };
     });
 
-  const restaurants = useMemo(
+  const sortedRestaurants = useMemo(
     () =>
       [...(data?.restaurants ?? [])].sort((left, right) => {
         const leftPublished = left.isPublished === true ? 1 : 0;
@@ -199,6 +205,13 @@ export default function ApprovalsPage() {
         return left.name.localeCompare(right.name);
       }),
     [data?.restaurants]
+  );
+
+  // Sent-back restaurants wait on their owner, not on an admin: they leave the
+  // list (and the "unpublished" count) for their own collapsed list below.
+  const { sentBack: sentBackRestaurants, waitingOrLive: restaurants } = useMemo(
+    () => splitPublishingRestaurants(sortedRestaurants),
+    [sortedRestaurants]
   );
 
   const unpublishedCount = useMemo(
@@ -287,6 +300,34 @@ export default function ApprovalsPage() {
     }
 
     runReview(id, () => review(reason.trim() ? reason.trim() : undefined));
+  };
+
+  // Same native prompt as the application Reject, but the reason is required:
+  // it is the entire message the owner receives.
+  const sendBackWithReason = (restaurant: { id: string; name: string }) => {
+    const answer = readSendBackReason(
+      window.prompt(
+        `Send ${restaurant.name} back to the owner?\n\nWhat must they fix before it can be published? They get this by push and email, then tap Send for review in the Partner app.`
+      )
+    );
+
+    if (answer.kind === 'cancelled') {
+      return;
+    }
+
+    if (answer.kind === 'invalid') {
+      setActionError({ id: restaurant.id, message: answer.message });
+      return;
+    }
+
+    void runAction(restaurant.id, async () => {
+      const result = await rejectRestaurantPublish({ restaurantId: restaurant.id, reason: answer.reason });
+      setReviewNotice(
+        result.notified
+          ? `${restaurant.name} was sent back. The owner has been told what to fix.`
+          : `${restaurant.name} was already sent back with that reason. Nothing new was sent.`
+      );
+    });
   };
 
   // Deliberately the same kind of dialog Reject already uses -- a native
@@ -493,6 +534,69 @@ export default function ApprovalsPage() {
                           Unpublish
                         </button>
                       ) : (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-success btn-sm"
+                            disabled={pendingId === restaurant.id || publishBlocked !== undefined}
+                            title={publishBlocked}
+                            onClick={() =>
+                              void runAction(restaurant.id, () =>
+                                setRestaurantPublished({ restaurantId: restaurant.id, isPublished: true })
+                              )
+                            }
+                          >
+                            <WinLabel idle="Publish" win="Go live" />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            disabled={pendingId === restaurant.id}
+                            onClick={() => sendBackWithReason(restaurant)}
+                          >
+                            Reject
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+            {/* Collapsed by default: these are waiting on the owner, so they are
+                not work for this screen -- but they must not vanish either. A
+                restaurant comes back up into the list above when its owner taps
+                Send for review. Publish stays available as an override. */}
+            {sentBackRestaurants.length > 0 ? (
+              <details className="sent-back">
+                <summary className="sent-back-summary">
+                  Sent back to restaurant ({sentBackRestaurants.length})
+                </summary>
+                {sentBackRestaurants.map((restaurant) => {
+                  const publishBlocked = publishBlockedReason(restaurant);
+
+                  return (
+                    <div key={restaurant.id} className="list-row">
+                      <div>
+                        <div className="list-row-title">{restaurant.name}</div>
+                        <div className="list-row-sub">Reason: {restaurant.publishRejection?.reason}</div>
+                        <div className="list-row-sub">
+                          Sent back {formatDateTime(restaurant.publishRejection?.rejectedAt ?? null)}. Waiting for
+                          the owner to send it for review.
+                        </div>
+                        {publishBlocked ? <div className="list-row-sub">{publishBlocked}</div> : null}
+                        <RowActionError id={restaurant.id} error={actionError} />
+                      </div>
+                      <div className="row-actions">
+                        <span className="badge badge-neutral">Sent back</span>
+                        <button
+                          type="button"
+                          className="btn btn-ghost btn-sm"
+                          disabled={pendingId === restaurant.id}
+                          onClick={() => sendBackWithReason(restaurant)}
+                        >
+                          Change reason
+                        </button>
                         <button
                           type="button"
                           className="btn btn-success btn-sm"
@@ -506,12 +610,12 @@ export default function ApprovalsPage() {
                         >
                           <WinLabel idle="Publish" win="Go live" />
                         </button>
-                      )}
+                      </div>
                     </div>
-                  </div>
-                );
-              })
-            )}
+                  );
+                })}
+              </details>
+            ) : null}
           </div>
 
           <div className="card">

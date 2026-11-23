@@ -2145,6 +2145,27 @@ input[type='checkbox'] {
   margin-top: 8px;
 }
 
+/* ApprovalsPage: restaurants sent back to their owner, collapsed under the
+   publishing list. The summary is a click target, so it keeps the 24px floor. */
+.sent-back {
+  border-top: 1px solid var(--border);
+  margin-top: 12px;
+  padding-top: 10px;
+}
+
+.sent-back-summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 4px 8px;
+  margin: 0 -8px;
+  border-radius: 8px;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 700;
+}
+
 .audit-pager {
   display: flex;
   align-items: center;

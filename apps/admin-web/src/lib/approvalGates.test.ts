@@ -4,7 +4,13 @@ import {
   ADMIN_RESTAURANT_LOCATION_REQUIRED_MESSAGE,
   ADMIN_RESTAURANT_OUTSIDE_NIGERIA_MESSAGE,
 } from '../../../../packages/domain/src/restaurantLocation.ts';
-import { PARTNER_PAYOUT_MISSING_REASON, partnerApproveBlockedReason, publishBlockedReason } from './approvalGates.ts';
+import {
+  PARTNER_PAYOUT_MISSING_REASON,
+  partnerApproveBlockedReason,
+  publishBlockedReason,
+  readSendBackReason,
+  splitPublishingRestaurants,
+} from './approvalGates.ts';
 
 test('Publish is blocked with the server wording when the restaurant has no pin', () => {
   assert.equal(
@@ -41,4 +47,34 @@ test('partner Approve is allowed when payout details exist', () => {
     partnerApproveBlockedReason({ onboarding: { payout: { status: 'pending', bankName: 'GTBank' } } }),
     undefined
   );
+});
+
+test('a restaurant sent back to its owner leaves the waiting list for the sent-back list', () => {
+  const rejection = { reason: 'Add photos', rejectedAt: '2026-11-22T10:00:00.000Z' };
+  const restaurants = [
+    { id: 'waiting', isPublished: false, publishRejection: null },
+    { id: 'sent-back', isPublished: false, publishRejection: rejection },
+    { id: 'live', isPublished: true, publishRejection: null },
+    // A live restaurant is never "sent back", whatever an old rejection says.
+    { id: 'live-with-stale', isPublished: true, publishRejection: rejection },
+    // Before the migration, or from an older server: no field at all.
+    { id: 'no-field', isPublished: false },
+  ];
+  const { sentBack, waitingOrLive } = splitPublishingRestaurants(restaurants);
+  assert.deepEqual(
+    sentBack.map((restaurant) => restaurant.id),
+    ['sent-back']
+  );
+  assert.deepEqual(
+    waitingOrLive.map((restaurant) => restaurant.id),
+    ['waiting', 'live', 'live-with-stale', 'no-field']
+  );
+});
+
+test('sending back needs a reason; Cancel sends nothing', () => {
+  assert.deepEqual(readSendBackReason(null), { kind: 'cancelled' });
+  assert.equal(readSendBackReason('').kind, 'invalid');
+  assert.equal(readSendBackReason('   ').kind, 'invalid');
+  assert.equal(readSendBackReason('x'.repeat(501)).kind, 'invalid');
+  assert.deepEqual(readSendBackReason('  Add photos to the menu  '), { kind: 'ok', reason: 'Add photos to the menu' });
 });
