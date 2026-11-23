@@ -318,11 +318,13 @@ export default function PartnerOrderDetailScreen() {
 
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Actions</Text>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={[styles.actionRail, isCompactRail ? styles.actionRailCompact : null]}
-          >
+          {/*
+            A wrapping row, not a sideways ScrollView: on a phone the rail hid
+            "Mark delivered" and "Reject order" off the right edge with no
+            scrollbar, so staff did not know they existed. Buttons that fit stay
+            on the first line and the rest drop to the next.
+          */}
+          <View style={[styles.actionRail, isCompactRail ? styles.actionRailCompact : null]}>
             {/*
               Every button is disabled while ANY action is in flight, not just
               the one that was tapped: the transitions are a chain, so letting
@@ -395,7 +397,7 @@ export default function PartnerOrderDetailScreen() {
             >
               <BusyLabel busy={busy === 'reject'} label="Reject order" busyLabel="Rejecting..." textStyle={styles.rejectButtonText} />
             </TouchableOpacity>
-          </ScrollView>
+          </View>
         </View>
       </ScrollView>
       {notice}
@@ -486,15 +488,13 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   actionRail: {
-    alignItems: 'center',
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 10,
-    paddingTop: 4,
+    paddingTop: 14,
   },
   actionRailCompact: {
     gap: 8,
-    paddingLeft: 2,
-    paddingRight: 2,
   },
   overdueCard: {
     backgroundColor: partnerTheme.dangerSoft,
@@ -564,8 +564,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: partnerTheme.accent,
     borderRadius: radius.lg,
+    // Grow to share the row so a wrapped line reads as a tidy grid rather
+    // than ragged pills; minWidth decides how many fit per line.
+    flexGrow: 1,
     justifyContent: 'center',
-    marginTop: 10,
+    minHeight: 44,
     minWidth: 158,
     paddingHorizontal: 18,
     paddingVertical: 14,
@@ -593,8 +596,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     backgroundColor: partnerTheme.danger,
     borderRadius: radius.lg,
+    // Grow to share the row so a wrapped line reads as a tidy grid rather
+    // than ragged pills; minWidth decides how many fit per line.
+    flexGrow: 1,
     justifyContent: 'center',
-    marginTop: 10,
+    minHeight: 44,
     minWidth: 158,
     paddingHorizontal: 18,
     paddingVertical: 14,
