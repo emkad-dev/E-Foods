@@ -23,6 +23,43 @@ Deno.test('toDisplayPrice rounds at kobo precision', () => {
   expectEqual(toDisplayPrice(333.33, DEFAULT_PRICING_CONFIG), 500, '333.33*1.2+100 = 499.996 → 500');
 });
 
+Deno.test('toDisplayPrice rounds the customer price to the nearest ₦10', () => {
+  // The live menu showed these as ₦3,499.60, ₦299.20 and ₦500.08: the markup
+  // formula passed through unrounded. Customers now see whole tens.
+  expectEqual(toDisplayPrice(2833, DEFAULT_PRICING_CONFIG), 3500, '2833*1.2+100 = 3499.60 → 3500');
+  expectEqual(toDisplayPrice(166, DEFAULT_PRICING_CONFIG), 300, '166*1.2+100 = 299.20 → 300');
+  expectEqual(toDisplayPrice(333.4, DEFAULT_PRICING_CONFIG), 500, '333.4*1.2+100 = 500.08 → 500');
+  expectEqual(toDisplayPrice(945, DEFAULT_PRICING_CONFIG), 1230, '945*1.2+100 = 1234 → 1230 (down)');
+  expectEqual(toDisplayPrice(946, DEFAULT_PRICING_CONFIG), 1240, '946*1.2+100 = 1235.20 → 1240 (up)');
+});
+
+Deno.test('toDisplayPrice leaves prices that are already whole tens alone', () => {
+  expectEqual(toDisplayPrice(3500, DEFAULT_PRICING_CONFIG), 4300, 'pricing v2 live example');
+  expectEqual(toDisplayPrice(500, DEFAULT_PRICING_CONFIG), 700, 'cheap item');
+});
+
+Deno.test('rounding never eats the platform markup or touches what the restaurant is owed', () => {
+  // Rounding moves the customer price by at most ₦5 per unit, and the flat
+  // markup alone is ₦100, so the platform margin stays positive and the
+  // restaurant is still settled on its own base price.
+  for (const base of [1, 99, 166, 333.4, 945, 946, 2833, 12345.67]) {
+    const price = toDisplayPrice(base, DEFAULT_PRICING_CONFIG);
+    const unrounded = base * 1.2 + 100;
+    if (Math.abs(price - unrounded) > 5 + 1e-9) throw new Error(`${base}: moved by more than ₦5 (${price} vs ${unrounded})`);
+    if (price % 10 !== 0) throw new Error(`${base}: ${price} is not a whole ten`);
+    if (price - base <= 0) throw new Error(`${base}: markup went non-positive`);
+  }
+  const pricing = calculateOrderPricing({
+    config: DEFAULT_PRICING_CONFIG,
+    deliveryFee: 800,
+    discount: null,
+    items: [{ basePrice: 2833, price: toDisplayPrice(2833, DEFAULT_PRICING_CONFIG), quantity: 1 }],
+    tip: 0,
+  });
+  expectEqual(pricing.subtotal, 3500, 'customer subtotal uses the rounded price');
+  expectEqual(pricing.restaurantPayable, 2833, 'restaurant keeps its own price');
+});
+
 Deno.test('toDisplayPrice returns 0 for free or invalid base prices', () => {
   expectEqual(toDisplayPrice(0, DEFAULT_PRICING_CONFIG), 0, 'zero base');
   expectEqual(toDisplayPrice(-50, DEFAULT_PRICING_CONFIG), 0, 'negative base');

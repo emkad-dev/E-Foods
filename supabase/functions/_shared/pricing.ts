@@ -1,5 +1,6 @@
 // Pricing v2 (embedded markup): all platform money math lives here.
-// Customer-facing menu price = restaurant base price × (1 + markupRate) + markupFlat, per unit.
+// Customer-facing menu price = restaurant base price × (1 + markupRate) + markupFlat, per unit,
+// rounded to the nearest ₦10 (see toDisplayPrice).
 // The restaurant is settled at (1 − partnerServiceRate) of its own-price basis — the rate
 // is currently 0, so the restaurant keeps 100% of what it prices and the embedded markup
 // is the platform's entire take. There is no customer-visible service fee and no
@@ -68,12 +69,24 @@ export const parsePricingConfig = (raw: unknown): PricingConfig => {
   return valid ? { markupRate, markupFlat, partnerServiceRate } : DEFAULT_PRICING_CONFIG;
 };
 
+/**
+ * Customer prices land on whole tens of naira. Unrounded, the markup formula
+ * put kobo on most menus (₦299.20, ₦500.08, ₦3,499.60 on the live catalogue,
+ * 2026-11-22). Nearest ₦10 moves a price by at most ₦5 per unit, which the
+ * ₦100 flat markup always covers, and the restaurant is settled on its own
+ * base price either way. This is the ONLY place a customer price is made:
+ * the catalogue and order placement both call it, so what a customer sees is
+ * what they are charged.
+ */
+export const DISPLAY_PRICE_STEP = 10;
+
 export const toDisplayPrice = (basePrice: number, config: PricingConfig) => {
   if (!Number.isFinite(basePrice) || basePrice <= 0) {
     return 0;
   }
 
-  return roundCurrency(basePrice * (1 + config.markupRate) + config.markupFlat);
+  const raw = roundCurrency(basePrice * (1 + config.markupRate) + config.markupFlat);
+  return Math.round(raw / DISPLAY_PRICE_STEP) * DISPLAY_PRICE_STEP;
 };
 
 export interface PricedOrderItem {
