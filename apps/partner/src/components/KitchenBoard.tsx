@@ -34,6 +34,7 @@ import {
   countModifiedOrderItems,
   formatPartnerMoney,
   getKitchenElapsedLabel,
+  getKitchenTimeLabel,
   getKitchenLane,
 } from '../utils/partnerQueue';
 
@@ -168,7 +169,7 @@ export function KitchenBoard({ activeOrders, restaurantName, onSelectOrder }: Ki
           {lane === 'scheduled'
             ? formatScheduledSlot(order.scheduledFor) ?? 'Scheduled'
             : lane === 'attention' || lane === 'handedOff'
-              ? `${formatPartnerOrderStatusLabel(order.status, order.fulfillmentType)} · ${getKitchenElapsedLabel(order.createdAt)}`
+              ? `${formatPartnerOrderStatusLabel(order.status, order.fulfillmentType)} · ${getKitchenTimeLabel(order)}`
               : getKitchenElapsedLabel(order.createdAt)}
         </Text>
       </TouchableOpacity>

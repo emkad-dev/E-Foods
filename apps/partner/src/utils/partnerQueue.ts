@@ -309,6 +309,31 @@ export const getKitchenElapsedLabel = (value: unknown) => {
   return minutes === 0 ? `${hours} hr open` : `${hours} hr ${minutes} min open`;
 };
 
+/**
+ * The time line on a kitchen order card. A live order shows how long it has
+ * been open; a finished one shows when it was placed. The open-timer used to
+ * run on every card, so the History tab read "747 hr 24 min open" on an order
+ * collected weeks earlier.
+ */
+export const getKitchenTimeLabel = (order: { status?: string | null; createdAt?: unknown }) => {
+  if (!isTerminalOrderStatus(order.status ?? null)) {
+    return getKitchenElapsedLabel(order.createdAt);
+  }
+
+  const timestamp = toTimestamp(order.createdAt);
+  if (!timestamp) {
+    return 'Time unavailable';
+  }
+
+  const placed = new Date(timestamp).toLocaleString('en-NG', {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+  return `Placed ${placed}`;
+};
+
 // ONE definition, now in packages/domain/src/orders.ts -- this file and
 // apps/customer each carried an identical copy. Re-exported because the order
 // screen imports it from here, and imported at the top because

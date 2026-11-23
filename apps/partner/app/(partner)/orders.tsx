@@ -15,7 +15,7 @@ import { partnerTheme } from '../../src/theme/palette';
 import { SCREEN_TITLE_SIZE, SCREEN_TITLE_WEIGHT, SCREEN_TOP_INSET } from '../../src/theme/screenChrome';
 import {
   formatPartnerMoney,
-  getKitchenElapsedLabel,
+  getKitchenTimeLabel,
   getKitchenHistoryBucket,
   getKitchenLane,
   getKitchenSignal,
@@ -276,7 +276,7 @@ export default function PartnerOrdersScreen() {
                     <View style={[styles.signalChip, { backgroundColor: signalColors.backgroundColor }]}>
                       <Text style={[styles.signalChipText, { color: signalColors.textColor }]}>{kitchenSignal.label}</Text>
                     </View>
-                    <Text style={styles.elapsedText}>{getKitchenElapsedLabel(order.createdAt)}</Text>
+                    <Text style={styles.elapsedText}>{getKitchenTimeLabel(order)}</Text>
                   </View>
 
                   {/*

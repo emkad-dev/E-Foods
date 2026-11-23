@@ -37,6 +37,7 @@ import {
   getKitchenLane,
   getKitchenSignal,
   getKitchenSignalColors,
+  getKitchenTimeLabel,
   isUnrenderableLiveStatus,
   sortLiveKitchenOrders,
 } from './partnerQueue.ts';
@@ -346,5 +347,30 @@ describe('kitchen signal wording', () => {
     assert.equal(getKitchenSignal(order('delivery')).label, 'Delivered');
     assert.equal(getKitchenSignal(order(undefined)).label, 'Delivered');
     assert.equal(getKitchenSignal(order('pickup')).tone, 'success');
+  });
+});
+
+describe('kitchen order time label', () => {
+  // The orders list showed "747 hr 24 min open" on an order collected weeks
+  // earlier: the open-timer ran on every order, finished ones included.
+  const placed = new Date(Date.now() - (747 * 60 + 24) * 60000).toISOString();
+
+  it('a finished order says when it was placed, never that it is open', () => {
+    // A collected pickup is stored as 'delivered' (the card only labels it Collected).
+    for (const status of ['delivered', 'cancelled', 'rejected', 'failed_delivery']) {
+      const label = getKitchenTimeLabel({ status, createdAt: placed });
+      assert.ok(label.startsWith('Placed '), `${status}: ${label}`);
+      assert.ok(!label.includes('open'), `${status}: ${label}`);
+    }
+  });
+
+  it('a live order keeps its open timer', () => {
+    const recent = new Date(Date.now() - 12 * 60000).toISOString();
+    assert.equal(getKitchenTimeLabel({ status: 'preparing', createdAt: recent }), '12 min open');
+    assert.equal(getKitchenTimeLabel({ status: 'placed', createdAt: recent }), '12 min open');
+  });
+
+  it('a missing time says so', () => {
+    assert.equal(getKitchenTimeLabel({ status: 'delivered', createdAt: null }), 'Time unavailable');
   });
 });
