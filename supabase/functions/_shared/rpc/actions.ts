@@ -82,8 +82,11 @@ export const PARTNER_ACTIONS = [
   // The partner counterpart of dispatchBootstrap: the signed-in users own
   // profile row in one call, landing on the warmed feasty-partner.
   'partnerBootstrap',
-  // The owner's "Send for review" after an admin sent the store back for
-  // changes: clears the open rejection so it returns to the publish queue.
+  // The store owner taps Send for review after an admin sent the store back
+  // for changes: clears the open rejection so it returns to the publish queue.
+  // NOTE: no apostrophes in this file. scripts/rpc-routes-lib.mjs parses the
+  // quoted names out of these arrays, and one in a comment used to swallow the
+  // action name next to it (the comments are stripped now; the habit stays).
   'partnerResubmitRestaurantForReview',
 ] as const;
 

@@ -59,20 +59,128 @@ export const EXPECTED_DOMAIN_ACTION_COUNTS = {
 export const EXPECTED_TOTAL_ACTION_COUNT = 113;
 
 /**
+ * Every action name is a plain identifier. Anything else came from a comment
+ * or a reformat the regex below misread, and must stop generation rather than
+ * become a route key.
+ */
+export const ACTION_NAME_PATTERN = /^[A-Za-z][A-Za-z0-9]*$/;
+
+/**
+ * Blanks line comments and block comments, keeping every other character
+ * and every newline in place.
+ *
+ * WHY THIS EXISTS: actions.ts documents most actions with a prose comment
+ * above them, and one of those comments contained an apostrophe ("The owner's
+ * ..."). The `/'([^']+)'/g` scan below cannot tell that apostrophe from an
+ * opening quote, so it paired it with the next real quote and swallowed the
+ * action name that lay between them: `partnerResubmitRestaurantForReview`
+ * never reached the route table, the key `s "Send for review" after...` did,
+ * every count still came out right, and the only symptom was "Unknown RPC
+ * action" at runtime in the app. The comments are not data; they are removed
+ * before anything is parsed out of them.
+ *
+ * It is a scanner rather than a regex because it must not blank a `//` or
+ * `/*` that appears INSIDE a string literal, which is exactly the mistake
+ * this function exists to stop a different version of.
+ */
+export function stripComments(source) {
+  let out = '';
+  let index = 0;
+  // One of: null (code), "'" / '"' / '`' (inside that string), 'line', 'block'.
+  let state = null;
+
+  while (index < source.length) {
+    const char = source[index];
+    const next = source[index + 1];
+
+    if (state === null) {
+      if (char === '/' && next === '/') {
+        state = 'line';
+        out += '  ';
+        index += 2;
+        continue;
+      }
+      if (char === '/' && next === '*') {
+        state = 'block';
+        out += '  ';
+        index += 2;
+        continue;
+      }
+      if (char === "'" || char === '"' || char === '`') {
+        state = char;
+      }
+      out += char;
+      index += 1;
+      continue;
+    }
+
+    if (state === 'line') {
+      if (char === '\n') {
+        state = null;
+        out += char;
+      } else {
+        out += ' ';
+      }
+      index += 1;
+      continue;
+    }
+
+    if (state === 'block') {
+      if (char === '*' && next === '/') {
+        state = null;
+        out += '  ';
+        index += 2;
+      } else {
+        out += char === '\n' ? char : ' ';
+        index += 1;
+      }
+      continue;
+    }
+
+    // Inside a string literal: an escape consumes the next character, so an
+    // escaped quote cannot end it.
+    if (char === '\\') {
+      out += source.slice(index, index + 2);
+      index += 2;
+      continue;
+    }
+    if (char === state) {
+      state = null;
+    }
+    out += char;
+    index += 1;
+  }
+
+  return out;
+}
+
+/**
  * Extracts a `export const NAME = ['a', 'b'] as const;` string-literal array
- * from actions.ts source text. Throws if the const isn't found or parses to
- * zero entries, so a rename in actions.ts breaks generation loudly instead of
- * silently producing an empty route table.
+ * from actions.ts source text. Comments are stripped first (see stripComments)
+ * and every entry must be a plain identifier. Throws if the const isn't found,
+ * parses to zero entries, or yields anything that is not an action name — so a
+ * rename, a reformat or an apostrophe in a comment breaks generation loudly
+ * instead of silently producing a wrong route table.
  */
 export function extractActionArray(source, constName) {
+  const code = stripComments(source);
   const re = new RegExp(`export const ${constName} = \\[([\\s\\S]*?)\\]\\s*as const;`);
-  const match = source.match(re);
+  const match = code.match(re);
   if (!match) {
     throw new Error(`generate-rpc-routes: could not find "export const ${constName} = [...] as const;" in actions.ts`);
   }
   const items = [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
   if (items.length === 0) {
     throw new Error(`generate-rpc-routes: "${constName}" parsed to zero actions`);
+  }
+  for (const item of items) {
+    if (!ACTION_NAME_PATTERN.test(item)) {
+      throw new Error(
+        `generate-rpc-routes: "${constName}" parsed ${JSON.stringify(item)} as an action name, which is not a plain ` +
+          'identifier. An apostrophe in a comment or a reformatted array can make the quote scan swallow a real ' +
+          'action name; fix the text in actions.ts rather than the pattern.'
+      );
+    }
   }
   return items;
 }

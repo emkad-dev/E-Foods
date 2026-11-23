@@ -94,7 +94,7 @@ export const RPC_ROUTES: Record<string, RpcFunction> = {
   "requestPartnerVerificationUploadUrl": 'feasty-partner',
   "submitPartnerOnboarding": 'feasty-partner',
   "partnerBootstrap": 'feasty-partner',
-  "s \"Send for review\" after an admin sent the store back for\r\n  // changes: clears the open rejection so it returns to the publish queue.\r\n  ": 'feasty-partner',
+  "partnerResubmitRestaurantForReview": 'feasty-partner',
   "adminGetApprovalQueue": 'feasty-admin',
   "adminReviewDispatchApplication": 'feasty-admin',
   "adminReviewPartnerApplication": 'feasty-admin',
