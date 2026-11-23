@@ -82,6 +82,9 @@ export const PARTNER_ACTIONS = [
   // The partner counterpart of dispatchBootstrap: the signed-in users own
   // profile row in one call, landing on the warmed feasty-partner.
   'partnerBootstrap',
+  // The owner's "Send for review" after an admin sent the store back for
+  // changes: clears the open rejection so it returns to the publish queue.
+  'partnerResubmitRestaurantForReview',
 ] as const;
 
 export const ADMIN_ACTIONS = [
@@ -136,6 +139,9 @@ export const ADMIN_ACTIONS = [
   // Sends the recorded refund of an order through Paystack (money leaves the FEASTY
   // balance). One per order, audited.
   'adminSendOrderRefund',
+  // Sends an approved, unpublished restaurant back to its owner with a reason
+  // (push + email). Audited; the owner answers with partnerResubmitRestaurantForReview.
+  'adminRejectRestaurantPublish',
 ] as const;
 
 export const ACCOUNT_ACTIONS = [

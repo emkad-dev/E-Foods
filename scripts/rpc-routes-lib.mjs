@@ -51,12 +51,12 @@ export const LEGACY_RPC_FUNCTION = 'app-rpc';
 export const EXPECTED_DOMAIN_ACTION_COUNTS = {
   ORDER_ACTIONS: 15,
   DISPATCH_ACTIONS: 17,
-  PARTNER_ACTIONS: 19,
-  ADMIN_ACTIONS: 40,
+  PARTNER_ACTIONS: 20,
+  ADMIN_ACTIONS: 41,
   ACCOUNT_ACTIONS: 20,
 };
 
-export const EXPECTED_TOTAL_ACTION_COUNT = 111;
+export const EXPECTED_TOTAL_ACTION_COUNT = 113;
 
 /**
  * Extracts a `export const NAME = ['a', 'b'] as const;` string-literal array

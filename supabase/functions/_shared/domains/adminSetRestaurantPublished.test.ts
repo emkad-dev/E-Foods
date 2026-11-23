@@ -68,6 +68,7 @@ type RestaurantRow = {
 const LAGOS = { latitude: 6.5244, longitude: 3.3792 };
 
 type MockState = {
+  approvalUpdates: Array<Record<string, unknown>>;
   auditInserts: Array<Record<string, unknown>>;
   broadcasts: Array<{ url: string; body: unknown }>;
   restaurant: RestaurantRow | null;
@@ -82,6 +83,7 @@ type MockState = {
  */
 const installMocks = (initialRestaurant: RestaurantRow | null): MockState => {
   const state: MockState = {
+    approvalUpdates: [],
     auditInserts: [],
     broadcasts: [],
     restaurant: initialRestaurant,
@@ -132,6 +134,23 @@ const installMocks = (initialRestaurant: RestaurantRow | null): MockState => {
         insert: async (payload: Record<string, unknown>) => {
           state.auditInserts.push(payload);
           return { error: null };
+        },
+      };
+    }
+
+    // Publishing clears any open "sent back" rejection (restaurantPublishReview.ts,
+    // tested there). None is open in these fixtures, so the clear matches no row.
+    if (table === 'RestaurantApproval') {
+      return {
+        update: (payload: Record<string, unknown>) => {
+          state.approvalUpdates.push(payload);
+          return {
+            eq: () => ({
+              not: () => ({
+                select: async () => ({ data: [], error: null }),
+              }),
+            }),
+          };
         },
       };
     }
@@ -238,6 +257,7 @@ Deno.test('adminSetRestaurantPublished: unpublishing persists isPublished=false 
 
   expectEqual(state.auditInserts.length, 1, 'exactly one audit row written');
   expectEqual(state.auditInserts[0]?.action, 'restaurant_unpublished', 'audit action for unpublish');
+  expectEqual(state.approvalUpdates.length, 0, 'unpublishing leaves any publish rejection alone');
 
   expectEqual(state.broadcasts.length, 1, 'exactly one broadcast fired');
 });

@@ -113,6 +113,11 @@ import { defineRpcDomain, type AnonymousRpcHandler, type RpcHandler } from '../r
 import { fail, json } from '../rpc/respond.ts';
 import { assertRestaurantLocationAllowsPublish } from '../restaurantLocation.ts';
 import {
+  adminRejectRestaurantPublish,
+  clearPublishRejectionOnPublish,
+  withPublishRejections,
+} from '../restaurantPublishReview.ts';
+import {
   ADMIN_RESTAURANT_LOCATION_REQUIRED_MESSAGE,
   ADMIN_RESTAURANT_OUTSIDE_NIGERIA_MESSAGE,
 } from '../../../../packages/domain/src/restaurantLocation.ts';
@@ -364,8 +369,12 @@ const adminGetApprovalQueue: Handler = async ({ context }) => {
         ...buildPartnerApplicationResponse(application),
         onboarding: onboardingByUid.get(sanitizeText(application.uid)) ?? null,
       })),
-      restaurants: ((restaurants ?? []) as RestaurantRecordRow[]).map((restaurant) =>
-        buildRestaurantResponse(restaurant, approvalByRestaurantId.get(restaurant.id) ?? null)
+      // `publishRejection` is what splits an unpublished restaurant between the
+      // console's waiting-to-publish list and its "Sent back to restaurant" list.
+      restaurants: await withPublishRejections(
+        ((restaurants ?? []) as RestaurantRecordRow[]).map((restaurant) =>
+          buildRestaurantResponse(restaurant, approvalByRestaurantId.get(restaurant.id) ?? null)
+        )
       ),
     },
   });
@@ -2051,12 +2060,16 @@ const adminSetRestaurantPublished: Handler = async ({ context, data }) => {
     fail(404, 'The selected restaurant could not be found.');
   }
 
+  // Publishing answers any "sent back" rejection that was still open, so it
+  // must not linger and resurface the next time the restaurant is unpublished.
+  const clearedPublishRejection = isPublished ? await clearPublishRejectionOnPublish(restaurantId, updatedAt) : false;
+
   await createAuditEntry(
     context.uid,
     isPublished ? 'restaurant_published' : 'restaurant_unpublished',
     'restaurant',
     restaurantId,
-    { isPublished }
+    clearedPublishRejection ? { clearedPublishRejection, isPublished } : { isPublished }
   );
 
   // Task 5 made every client realtime-driven — this is what makes the
@@ -2347,6 +2360,7 @@ export const adminDomain = defineRpcDomain<AuthenticatedRequestContext>({
     adminGetRiskEvents,
     adminListFeatureFlags,
     adminListPromoCodes,
+    adminRejectRestaurantPublish,
     adminReviewDispatchApplication,
     adminReviewPartnerApplication,
     adminSetPromoCodeActive,

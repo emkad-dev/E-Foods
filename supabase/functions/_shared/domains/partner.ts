@@ -68,6 +68,7 @@ import {
   type RestaurantApprovalRow,
   type RestaurantRecordRow,
 } from '../restaurants.ts';
+import { partnerResubmitRestaurantForReview, withPublishRejections } from '../restaurantPublishReview.ts';
 import { PARTNER_ACTIONS } from '../rpc/actions.ts';
 import type { JsonObject } from '../rpc/coercion.ts';
 import {
@@ -457,12 +458,17 @@ const partnerGetRestaurantContext: Handler = async ({ context }) => {
     );
   }
 
-  const allResponses = restaurantRows.map((restaurant) =>
+  const builtResponses = restaurantRows.map((restaurant) =>
     buildRestaurantResponse(restaurant, approvalByRestaurantId.get(restaurant.id) ?? null)
   );
-  const restaurantResponse = managedRestaurant.restaurant
+  const builtRestaurant = managedRestaurant.restaurant
     ? buildRestaurantResponse(managedRestaurant.restaurant, managedRestaurant.approval)
     : null;
+  // One read for both: `publishRejection` drives the "sent back for changes"
+  // banner, and unpublished restaurants are the only ones that can carry one.
+  const annotated = await withPublishRejections(builtRestaurant ? [...builtResponses, builtRestaurant] : builtResponses);
+  const allResponses = annotated.slice(0, builtResponses.length);
+  const restaurantResponse = builtRestaurant ? annotated[annotated.length - 1] : null;
   const claimableRestaurants = allResponses.filter((restaurant) => {
     const candidate = restaurant as ReturnType<typeof buildRestaurantResponse>;
     return !candidate.ownerId || candidate.ownerId === context.uid || candidate.id === managedRestaurant.restaurant?.id;
@@ -520,7 +526,11 @@ const partnerGetRestaurantOrders: Handler = async ({ context }) => {
           { customerPhone: customerPhoneByUid.get(order.customerId) ?? null }
         )
       ),
-      restaurant: buildRestaurantResponse(managedRestaurant.restaurant, managedRestaurant.approval),
+      // The dashboard reads its restaurant from here, so the "sent back for
+      // changes" banner rides along instead of costing another invocation.
+      restaurant: (
+        await withPublishRejections([buildRestaurantResponse(managedRestaurant.restaurant, managedRestaurant.approval)])
+      )[0],
     },
   });
 };
@@ -1976,6 +1986,7 @@ export const partnerDomain = defineRpcDomain<AuthenticatedRequestContext>({
     partnerGetRestaurantRatings,
     partnerInviteStaff,
     partnerListStaff,
+    partnerResubmitRestaurantForReview,
     partnerRevokeStaffAccess,
     partnerRevokeStaffInvite,
     partnerSetMenuItemAvailability,
