@@ -62,6 +62,15 @@ export const savePartnerRestaurantMenu = async (restaurantId: string, menu: Part
   }, { write: true });
 };
 
+// The owner's answer to "sent back for changes": clears the admin's rejection
+// so the store returns to the publish queue. Owner only, server-enforced.
+export const resubmitRestaurantForReview = async (restaurantId: string) =>
+  callPartnerBackendRpc<{ restaurantId: string; resubmittedAt: string }>(
+    'partnerResubmitRestaurantForReview',
+    { restaurantId },
+    { write: true }
+  );
+
 type SetMenuItemAvailabilityResult = {
   isAvailable: boolean;
   itemId: string;

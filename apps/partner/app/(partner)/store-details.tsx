@@ -39,6 +39,7 @@ import {
 } from '@feasty/design-system';
 import { toUserMessage } from '../../../../packages/observability/src/userMessage';
 import LoadingSkeleton from '../../src/components/LoadingSkeleton';
+import PublishRejectionBanner from '../../src/components/PublishRejectionBanner';
 import {
   ADDRESS_SENT_NOTICE,
   DEVICE_POSITION_MESSAGES,
@@ -98,7 +99,7 @@ export default function StoreDetailsScreen() {
   const { width } = useWindowDimensions();
   const router = useRouter();
   const { linkRestaurant, user } = useAuth();
-  const { error, loading, restaurant } = usePartnerRestaurant();
+  const { error, loading, reload, restaurant } = usePartnerRestaurant();
   const { notice, showNotice } = useNotice({
     placement: 'floating',
     offsetBottom: width >= 1024 ? insets.bottom + 16 : insets.bottom + 86,
@@ -463,6 +464,11 @@ export default function StoreDetailsScreen() {
             {error}
           </Text>
         ) : null}
+        <PublishRejectionBanner
+          restaurant={restaurant}
+          isOwner={Boolean(user?.uid) && restaurant?.ownerId === user?.uid}
+          onResubmitted={reload}
+        />
 
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Identity</Text>

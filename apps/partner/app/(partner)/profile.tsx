@@ -20,6 +20,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BusyLabel, MIN_TAP_TARGET, radius, useNotice } from '@feasty/design-system';
 import { toUserMessage } from '../../../../packages/observability/src/userMessage';
 import LoadingSkeleton from '../../src/components/LoadingSkeleton';
+import PublishRejectionBanner from '../../src/components/PublishRejectionBanner';
+import { useAuth } from '../../src/contexts/AuthContext';
 import { VERIFIED_LINK_MESSAGE } from '../../src/domain/restaurantLinkCopy';
 import { storeSetupGaps, storeTradingState } from '../../src/domain/storeSetupForm';
 import { usePartnerRestaurant } from '../../src/hooks/usePartnerRestaurant';
@@ -59,7 +61,8 @@ export default function PartnerStoreScreen() {
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const router = useRouter();
-  const { error, loading, restaurant, requiresVerifiedLink } = usePartnerRestaurant();
+  const { error, loading, reload, restaurant, requiresVerifiedLink } = usePartnerRestaurant();
+  const { user } = useAuth();
   // Every pause and resume failure on this screen used to report through
   // `Alert`, which is `class Alert { static alert() {} }` in react-native-web -
   // nothing at all on partner.feasty.com.ng. The `error` below belongs to
@@ -189,6 +192,11 @@ export default function PartnerStoreScreen() {
             {error}
           </Text>
         ) : null}
+        <PublishRejectionBanner
+          restaurant={restaurant}
+          isOwner={Boolean(user?.uid) && restaurant?.ownerId === user?.uid}
+          onResubmitted={reload}
+        />
 
         <View style={styles.card}>
           <View style={styles.statusHeader}>
