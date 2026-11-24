@@ -342,6 +342,8 @@ export default function StoreDetailsScreen() {
     }
   };
 
+  const isStoreOwner = Boolean(user?.uid) && restaurant?.ownerId === user?.uid;
+
   const handlePublishToggle = (value: boolean) => {
     setIsPublished(value);
 
@@ -466,7 +468,8 @@ export default function StoreDetailsScreen() {
         ) : null}
         <PublishRejectionBanner
           restaurant={restaurant}
-          isOwner={Boolean(user?.uid) && restaurant?.ownerId === user?.uid}
+          isOwner={isStoreOwner}
+          mode="reason-only"
           onResubmitted={reload}
         />
 
@@ -740,18 +743,40 @@ export default function StoreDetailsScreen() {
 
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Visibility</Text>
+          {/*
+            GOING LIVE IS FEASTY'S CALL (owner's decision, 2026-11-22), so this
+            switch can be turned off but never on: the server refuses a partner
+            publish outright, and a switch that moves and then fails on Save is
+            worse than one that does not move. Hiding stays the partner's own
+            decision, which is why the live state is still interactive.
+          */}
           <View style={styles.toggleRow}>
             <View style={styles.toggleLabelGroup}>
               <Text style={styles.toggleLabel}>Visible to customers</Text>
-              <Text style={styles.toggleCaption}>Takes effect as soon as you save. Nobody has to approve it.</Text>
+              <Text style={styles.toggleCaption}>
+                {isPublished
+                  ? 'FEASTY publishes your store after review. You can hide it here at any time - saved with this screen.'
+                  : 'FEASTY publishes your store after review. You cannot turn this on yourself.'}
+              </Text>
             </View>
             <Switch
               style={switchControlStyle}
               value={isPublished}
+              disabled={!isPublished}
+              // Only ever called with false while the store is live: the
+              // control is not interactive in the hidden state.
               onValueChange={handlePublishToggle}
               {...switchColorProps(isPublished, partnerTheme.accentSoft, partnerTheme.accent)}
             />
           </View>
+          {!isPublished ? (
+            <PublishRejectionBanner
+              restaurant={restaurant}
+              isOwner={isStoreOwner}
+              mode="action"
+              onResubmitted={reload}
+            />
+          ) : null}
           <View style={styles.toggleRow}>
             <View style={styles.toggleLabelGroup}>
               <Text style={styles.toggleLabel}>Store open now</Text>

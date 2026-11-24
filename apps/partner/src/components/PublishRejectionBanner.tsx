@@ -27,15 +27,31 @@ const formatSentBackDate = (iso: string) => {
   return `${lagos.getUTCDate()} ${MONTHS[lagos.getUTCMonth()]}`;
 };
 
+/**
+ * Which half of the notice this instance is.
+ *
+ * Store details carries both: the reason at the top of the screen, where it is
+ * read, and the button in the Visibility card, where the partner goes looking
+ * for the control that used to publish the store. One button per screen, so
+ * the two halves do not disagree about whether it has been sent.
+ */
+export type PublishRejectionBannerMode = 'notice' | 'reason-only' | 'action';
+
 type Props = {
   restaurant: RestaurantDocument | null | undefined;
   /** Staff see the reason too, but only the owner can send the store for review. */
   isOwner: boolean;
+  mode?: PublishRejectionBannerMode;
   /** Refetch whatever this screen reads its restaurant from. */
   onResubmitted?: () => unknown;
 };
 
-export default function PublishRejectionBanner({ restaurant, isOwner, onResubmitted }: Props) {
+export default function PublishRejectionBanner({
+  restaurant,
+  isOwner,
+  mode = 'notice',
+  onResubmitted,
+}: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // The rejection this device just answered. Until the refetch lands the
@@ -45,10 +61,11 @@ export default function PublishRejectionBanner({ restaurant, isOwner, onResubmit
   const [answeredRejectedAt, setAnsweredRejectedAt] = useState<string | null>(null);
 
   const rejection = restaurant && isSentBackToRestaurant(restaurant) ? restaurant.publishRejection ?? null : null;
+  const showsButton = isOwner && mode !== 'reason-only';
 
   if (answeredRejectedAt && (!rejection || rejection.rejectedAt === answeredRejectedAt)) {
     return (
-      <View style={[styles.card, styles.cardSent]} accessibilityLiveRegion="polite">
+      <View style={mode === 'action' ? styles.sentPlain : [styles.card, styles.cardSent]} accessibilityLiveRegion="polite">
         <Text style={styles.sentTitle}>Sent for review</Text>
         <Text style={styles.sentCopy}>Thanks. FEASTY will check your store again and let you know.</Text>
       </View>
@@ -78,6 +95,38 @@ export default function PublishRejectionBanner({ restaurant, isOwner, onResubmit
     }
   };
 
+  const action = showsButton ? (
+    <>
+      {error ? (
+        <Text style={styles.error} role="alert" accessibilityLiveRegion="polite">
+          {error}
+        </Text>
+      ) : null}
+      <TouchableOpacity
+        style={[styles.button, busy ? styles.buttonBusy : null]}
+        onPress={handleSend}
+        disabled={busy}
+        accessibilityRole="button"
+        accessibilityState={{ busy, disabled: busy }}
+      >
+        <BusyLabel busy={busy} label="Send for review" busyLabel="Sending..." textStyle={styles.buttonText} />
+      </TouchableOpacity>
+    </>
+  ) : null;
+
+  // Inside the Visibility card: the button and nothing else, because the reason
+  // is already at the top of the same screen.
+  if (mode === 'action') {
+    return isOwner ? (
+      <View style={styles.actionBlock}>
+        <Text style={styles.actionCopy}>
+          FEASTY sent your store back for changes. Fix them on this screen, save, then send it for review.
+        </Text>
+        {action}
+      </View>
+    ) : null;
+  }
+
   return (
     <View style={styles.card}>
       <Text style={styles.title}>Your store needs changes before it goes live</Text>
@@ -87,21 +136,12 @@ export default function PublishRejectionBanner({ restaurant, isOwner, onResubmit
       <Text style={styles.reason}>{rejection.reason}</Text>
       {isOwner ? (
         <>
-          <Text style={styles.copy}>Fix this in the app, then tap Send for review.</Text>
-          {error ? (
-            <Text style={styles.error} role="alert" accessibilityLiveRegion="polite">
-              {error}
-            </Text>
-          ) : null}
-          <TouchableOpacity
-            style={[styles.button, busy ? styles.buttonBusy : null]}
-            onPress={handleSend}
-            disabled={busy}
-            accessibilityRole="button"
-            accessibilityState={{ busy, disabled: busy }}
-          >
-            <BusyLabel busy={busy} label="Send for review" busyLabel="Sending..." textStyle={styles.buttonText} />
-          </TouchableOpacity>
+          <Text style={styles.copy}>
+            {mode === 'reason-only'
+              ? 'Fix this on this screen, save, then tap Send for review under Visibility below.'
+              : 'Fix this in the app, then tap Send for review.'}
+          </Text>
+          {action}
         </>
       ) : (
         <Text style={styles.copy}>Ask the store owner to fix this and send it for review.</Text>
@@ -172,6 +212,18 @@ const styles = StyleSheet.create({
     color: partnerTheme.textOnBrand,
     fontSize: 15,
     fontWeight: '800',
+  },
+  actionBlock: {
+    marginTop: 12,
+  },
+  actionCopy: {
+    color: partnerTheme.warningText,
+    fontSize: 14,
+    fontWeight: '700',
+    lineHeight: 20,
+  },
+  sentPlain: {
+    marginTop: 12,
   },
   sentTitle: {
     color: partnerTheme.text,

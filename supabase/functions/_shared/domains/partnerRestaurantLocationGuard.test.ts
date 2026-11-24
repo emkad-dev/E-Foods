@@ -1,9 +1,13 @@
-// upsertPartnerRestaurantProfile is the partner self-service path that can leave a
-// restaurant published (the "Visible to customers" switch on Store details), so it
-// must refuse the same publishes adminSetRestaurantPublished refuses: no usable
+// upsertPartnerRestaurantProfile is the save behind Store details, and it must
+// refuse the same publishes adminSetRestaurantPublished refuses: no usable
 // location, no publish. It is judged on the row the upsert LEAVES, so clearing the
 // coordinates of a located, published store is refused while an unrelated edit on a
 // store that was published before this rule (and has no coordinates) still saves.
+//
+// GOING LIVE THROUGH THIS PATH IS ADMIN-ONLY (2026-11-22), which is why the
+// publishing cases below run as an admin: a partner asking to publish is refused
+// before the location rule is ever reached (its own tests are at the bottom).
+// Hiding, and saving a store that is already live, stay partner cases.
 //
 // Calls the REAL handler out of partnerDomain.handlers; see
 // adminSetRestaurantPublished.test.ts for why the env vars are set before a dynamic
@@ -37,6 +41,14 @@ const PARTNER_CONTEXT = {
   token: 'fake-token',
   uid: OWNER_UID,
   userProfile: { uid: OWNER_UID, email: 'owner@example.test', role: 'restaurant', accountDisabled: false },
+};
+
+const ADMIN_CONTEXT = {
+  email: 'admin@example.test',
+  role: 'admin',
+  token: 'fake-token',
+  uid: 'admin-uid',
+  userProfile: { uid: 'admin-uid', email: 'admin@example.test', role: 'admin', accountDisabled: false },
 };
 
 const LAGOS = { latitude: 6.5244, longitude: 3.3792 };
@@ -110,16 +122,28 @@ const saveData = (overrides: Record<string, unknown>) => ({
   ...overrides,
 });
 
-const save = (overrides: Record<string, unknown>) =>
-  handler({ context: PARTNER_CONTEXT, data: saveData(overrides), request: fakeRequest() });
+const save = (overrides: Record<string, unknown>, context: Record<string, unknown> = PARTNER_CONTEXT) =>
+  handler({ context, data: saveData(overrides), request: fakeRequest() });
 
-const expectRejected = async (overrides: Record<string, unknown>, label: string, state: MockState) => {
-  let thrown: unknown = null;
+/** The publishing cases: an admin, since a partner never gets past the publish gate. */
+const publish = (overrides: Record<string, unknown>) => save(overrides, ADMIN_CONTEXT);
+
+const thrownBy = async (work: () => Promise<unknown>) => {
   try {
-    await save(overrides);
+    await work();
   } catch (error) {
-    thrown = error;
+    return error;
   }
+  return null;
+};
+
+const expectRejected = async (
+  overrides: Record<string, unknown>,
+  label: string,
+  state: MockState,
+  context: Record<string, unknown> = ADMIN_CONTEXT
+) => {
+  const thrown = await thrownBy(() => save(overrides, context));
 
   expectEqual((thrown as { status?: number })?.status, 412, `${label}: status`);
   expectEqual(
@@ -140,30 +164,30 @@ const stored = (overrides: Partial<StoredRestaurant> = {}): StoredRestaurant => 
   ...overrides,
 });
 
-Deno.test('partner save: publishing an unpublished store with no coordinates answers 412', async () => {
+Deno.test('admin save: publishing an unpublished store with no coordinates answers 412', async () => {
   const state = installMocks(stored());
   await expectRejected({ isPublished: true, latitude: null, longitude: null }, 'publish without coordinates', state);
 });
 
-Deno.test('partner save: publishing with 0,0 answers 412', async () => {
+Deno.test('admin save: publishing with 0,0 answers 412', async () => {
   const state = installMocks(stored());
   await expectRejected({ isPublished: true, latitude: 0, longitude: 0 }, 'publish at 0,0', state);
 });
 
-Deno.test('partner save: publishing with out-of-range coordinates answers 412', async () => {
+Deno.test('admin save: publishing with out-of-range coordinates answers 412', async () => {
   const state = installMocks(stored());
   await expectRejected({ isPublished: true, latitude: 123, longitude: 3.4 }, 'publish out of range', state);
 });
 
-Deno.test('partner save: a brand-new restaurant cannot be created already published without coordinates', async () => {
+Deno.test('admin save: a brand-new restaurant cannot be created already published without coordinates', async () => {
   const state = installMocks(null);
   await expectRejected({ restaurantId: undefined, isPublished: true }, 'new published store', state);
 });
 
-Deno.test('partner save: publishing with coordinates in the same save is allowed', async () => {
+Deno.test('admin save: publishing with coordinates in the same save is allowed', async () => {
   const state = installMocks(stored());
 
-  const response = await save({ isPublished: true, ...LAGOS });
+  const response = await publish({ isPublished: true, ...LAGOS });
 
   expectEqual(response.status, 200, 'status');
   expectEqual(state.upserts.length, 1, 'one upsert');
@@ -182,12 +206,12 @@ Deno.test('partner save: saving a hidden store without coordinates still works',
 
 Deno.test('partner save: clearing the coordinates of a published, located store answers 412', async () => {
   const state = installMocks(stored({ isPublished: true, ...LAGOS }));
-  await expectRejected({ isPublished: true, latitude: null, longitude: null }, 'clear coordinates', state);
+  await expectRejected({ isPublished: true, latitude: null, longitude: null }, 'clear coordinates', state, PARTNER_CONTEXT);
 });
 
 Deno.test('partner save: an omitted isPublished keeps the saved flag, so clearing coordinates is still caught', async () => {
   const state = installMocks(stored({ isPublished: true, ...LAGOS }));
-  await expectRejected({ latitude: null, longitude: null }, 'clear coordinates, flag omitted', state);
+  await expectRejected({ latitude: null, longitude: null }, 'clear coordinates, flag omitted', state, PARTNER_CONTEXT);
 });
 
 Deno.test('partner save: other details on a published, located store save normally', async () => {
@@ -220,12 +244,12 @@ Deno.test('partner save: hiding a published store is never blocked', async () =>
 
 Deno.test('partner save: an older app writing 0,0 onto a published store with no pin is refused', async () => {
   const state = installMocks(stored({ isPublished: true }));
-  await expectRejected({ isPublished: true, latitude: 0, longitude: 0 }, 'new 0,0 on published', state);
+  await expectRejected({ isPublished: true, latitude: 0, longitude: 0 }, 'new 0,0 on published', state, PARTNER_CONTEXT);
 });
 
 Deno.test('partner save: an older app writing an out-of-range pin onto a located published store is refused', async () => {
   const state = installMocks(stored({ isPublished: true, ...LAGOS }));
-  await expectRejected({ isPublished: true, latitude: 123, longitude: 3.4 }, 'new out-of-range on published', state);
+  await expectRejected({ isPublished: true, latitude: 123, longitude: 3.4 }, 'new out-of-range on published', state, PARTNER_CONTEXT);
 });
 
 Deno.test('partner save: a published store already at 0,0 still saves unrelated changes unchanged', async () => {
@@ -237,13 +261,13 @@ Deno.test('partner save: a published store already at 0,0 still saves unrelated 
   expectEqual(state.upserts.length, 1, 'saved');
 });
 
-const expectOutsideNigeria = async (overrides: Record<string, unknown>, label: string, state: MockState) => {
-  let thrown: unknown = null;
-  try {
-    await save(overrides);
-  } catch (error) {
-    thrown = error;
-  }
+const expectOutsideNigeria = async (
+  overrides: Record<string, unknown>,
+  label: string,
+  state: MockState,
+  context: Record<string, unknown> = ADMIN_CONTEXT
+) => {
+  const thrown = await thrownBy(() => save(overrides, context));
 
   expectEqual((thrown as { status?: number })?.status, 412, `${label}: status`);
   expectEqual(
@@ -257,25 +281,25 @@ const expectOutsideNigeria = async (overrides: Record<string, unknown>, label: s
 // Lagos is 6.52 N, 3.38 E; the swapped pair is the typo this rule exists for.
 const SWAPPED_LAGOS = { latitude: 3.38, longitude: 6.52 };
 
-Deno.test('partner save: publishing with a swapped Lagos pair answers 412 outside Nigeria', async () => {
+Deno.test('admin save: publishing with a swapped Lagos pair answers 412 outside Nigeria', async () => {
   const state = installMocks(stored());
   await expectOutsideNigeria({ isPublished: true, ...SWAPPED_LAGOS }, 'publish swapped pair', state);
 });
 
-Deno.test('partner save: publishing a pin in another country answers 412 outside Nigeria', async () => {
+Deno.test('admin save: publishing a pin in another country answers 412 outside Nigeria', async () => {
   const state = installMocks(stored());
   await expectOutsideNigeria({ isPublished: true, latitude: 51.5, longitude: -0.12 }, 'publish London', state);
 });
 
 Deno.test('partner save: moving a live, located store to an outside-Nigeria pin is refused', async () => {
   const state = installMocks(stored({ isPublished: true, ...LAGOS }));
-  await expectOutsideNigeria({ isPublished: true, ...SWAPPED_LAGOS }, 'move live pin out of Nigeria', state);
+  await expectOutsideNigeria({ isPublished: true, ...SWAPPED_LAGOS }, 'move live pin out of Nigeria', state, PARTNER_CONTEXT);
 });
 
-Deno.test('partner save: a pin on the edge of the Nigeria box is accepted', async () => {
+Deno.test('admin save: a pin on the edge of the Nigeria box is accepted', async () => {
   const state = installMocks(stored());
 
-  const response = await save({ isPublished: true, latitude: 4.0, longitude: 15.0 });
+  const response = await publish({ isPublished: true, latitude: 4.0, longitude: 15.0 });
 
   expectEqual(response.status, 200, 'status');
   expectEqual(state.upserts.length, 1, 'saved');
@@ -297,4 +321,71 @@ Deno.test('partner save: a hidden store may hold an outside-Nigeria pin', async 
 
   expectEqual(response.status, 200, 'status');
   expectEqual(state.upserts.length, 1, 'saved');
+});
+
+// ---------------------------------------------------------------------------
+// Going live is admin-only (2026-11-22)
+// ---------------------------------------------------------------------------
+
+Deno.test('partner save: a partner cannot publish their own store, with or without a pin', async () => {
+  for (const [label, overrides] of [
+    ['with a usable pin', { isPublished: true, ...LAGOS }],
+    ['with no pin', { isPublished: true, latitude: null, longitude: null }],
+  ] as Array<[string, Record<string, unknown>]>) {
+    const state = installMocks(stored());
+    const thrown = await thrownBy(() => save(overrides));
+
+    expectEqual((thrown as { status?: number })?.status, 403, `${label}: status`);
+    expectEqual(
+      (thrown as { message?: string })?.message,
+      'Only FEASTY can put your store in front of customers. Finish your setup, then tap Send for review.',
+      `${label}: the owner is told who publishes`
+    );
+    expectEqual(state.upserts.length, 0, `${label}: nothing written`);
+  }
+});
+
+Deno.test('partner save: a brand-new store cannot be created already published', async () => {
+  const state = installMocks(null);
+  const thrown = await thrownBy(() => save({ restaurantId: undefined, isPublished: true, ...LAGOS }));
+
+  expectEqual((thrown as { status?: number })?.status, 403, 'status');
+  expectEqual(state.upserts.length, 0, 'nothing written');
+});
+
+Deno.test('partner save: hiding is still the owner\'s own decision', async () => {
+  const state = installMocks(stored({ isPublished: true, ...LAGOS }));
+
+  const response = await save({ isPublished: false, ...LAGOS });
+
+  expectEqual(response.status, 200, 'status');
+  expectEqual(state.upserts[0]?.isPublished, false, 'hidden');
+});
+
+Deno.test('partner save: saving a live store keeps it live rather than reading as a publish', async () => {
+  const state = installMocks(stored({ isPublished: true, ...LAGOS }));
+
+  const response = await save({ name: 'Ada Kitchen 3', isPublished: true, ...LAGOS });
+
+  expectEqual(response.status, 200, 'status');
+  expectEqual(state.upserts[0]?.isPublished, true, 'still live');
+  expectEqual(state.upserts[0]?.name, 'Ada Kitchen 3', 'the edit saved');
+});
+
+Deno.test('partner save: an omitted flag never publishes a hidden store', async () => {
+  const state = installMocks(stored({ ...LAGOS }));
+
+  const response = await save({ ...LAGOS });
+
+  expectEqual(response.status, 200, 'status');
+  expectEqual(state.upserts[0]?.isPublished, false, 'stays hidden');
+});
+
+Deno.test('admin save: an admin may publish', async () => {
+  const state = installMocks(stored());
+
+  const response = await publish({ isPublished: true, ...LAGOS });
+
+  expectEqual(response.status, 200, 'status');
+  expectEqual(state.upserts[0]?.isPublished, true, 'published');
 });

@@ -322,6 +322,42 @@ const normalizePartnerMenuInput = (menu: unknown) => {
   });
 };
 
+export const PARTNER_PUBLISH_IS_ADMIN_ONLY_MESSAGE =
+  'Only FEASTY can put your store in front of customers. Finish your setup, then tap Send for review.';
+
+/**
+ * What `isPublished` this save leaves behind.
+ *
+ * GOING LIVE IS ADMIN-ONLY (owner's decision, 2026-11-22). A restaurant is
+ * published by an admin in the console, after a review the owner asks for with
+ * Send for review -- otherwise the admin Reject this flow exists to support
+ * would be meaningless, since the owner could simply publish themselves the
+ * moment they were sent back.
+ *
+ * HIDING IS NOT: an owner may take their own store off the app at any time, so
+ * `false` from anybody is honoured. Only a false -> true change needs an admin,
+ * which is also why a plain save of an already-live store (the app sends the
+ * flag it was showing) is not an attempted publish and is not refused.
+ */
+const resolvePublishedFlag = (
+  requested: unknown,
+  { allowPublish, existingPublished }: { allowPublish: boolean; existingPublished: boolean }
+) => {
+  if (requested === undefined) {
+    return existingPublished;
+  }
+
+  const wantsPublished = requested === true;
+
+  if (wantsPublished && !allowPublish && !existingPublished) {
+    fail(403, PARTNER_PUBLISH_IS_ADMIN_ONLY_MESSAGE);
+  }
+
+  // A non-admin asking to publish a store that is already live changes
+  // nothing; anything else they send is honoured.
+  return allowPublish ? wantsPublished : wantsPublished ? existingPublished : false;
+};
+
 const buildPartnerRestaurantPayload = (
   input: Record<string, unknown>,
   uid: string,
@@ -380,8 +416,7 @@ const buildPartnerRestaurantPayload = (
     image: sanitizeOptionalText(input.image) ?? '',
     logoImage: sanitizeOptionalText(input.logoImage) ?? '',
     isOpen: input.isOpen !== false,
-    isPublished:
-      allowPublish && input.isPublished !== undefined ? input.isPublished === true : existingPublished,
+    isPublished: resolvePublishedFlag(input.isPublished, { allowPublish, existingPublished }),
     latitude,
     longitude,
     minOrder: roundCurrency(parseNumber(input.minOrder, 0)),
@@ -912,7 +947,9 @@ const upsertPartnerRestaurantProfile: Handler = async ({ context, data }) => {
   }
 
   const profile = buildPartnerRestaurantPayload(data, context.uid, {
-    allowPublish: true,
+    // Admin-only: see resolvePublishedFlag. A partner save can still hide the
+    // store, and keeps the flag it already had.
+    allowPublish: isAdmin,
     existingPublished: currentRestaurant?.isPublished === true,
   });
 
