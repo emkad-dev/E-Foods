@@ -304,10 +304,14 @@ export default function ApprovalsPage() {
 
   // Same native prompt as the application Reject, but the reason is required:
   // it is the entire message the owner receives.
-  const sendBackWithReason = (restaurant: { id: string; name: string }) => {
+  const sendBackWithReason = (restaurant: { id: string; name: string; publishRejection?: { reason: string } | null }) => {
+    const openReason = restaurant.publishRejection?.reason ?? '';
     const answer = readSendBackReason(
       window.prompt(
-        `Send ${restaurant.name} back to the owner?\n\nWhat must they fix before it can be published? They get this by push and email, then tap Send for review in the Partner app.`
+        `Send ${restaurant.name} back to the owner?\n\nWhat must they fix before it can be published? They get this by push and email, then tap Send for review in the Partner app.`,
+        // Changing the reason starts from the one the owner is looking at, so
+        // an edit is an edit rather than a retype from memory.
+        openReason
       )
     );
 
@@ -323,9 +327,11 @@ export default function ApprovalsPage() {
     void runAction(restaurant.id, async () => {
       const result = await rejectRestaurantPublish({ restaurantId: restaurant.id, reason: answer.reason });
       setReviewNotice(
-        result.notified
-          ? `${restaurant.name} was sent back. The owner has been told what to fix.`
-          : `${restaurant.name} was already sent back with that reason. Nothing new was sent.`
+        result.unchanged
+          ? `${restaurant.name} was already sent back with that reason. Nothing new was sent.`
+          : result.notified
+            ? `${restaurant.name} was sent back. The owner has been told what to fix.`
+            : `${restaurant.name} was sent back, but it has no owner account to tell. Reach them another way.`
       );
     });
   };

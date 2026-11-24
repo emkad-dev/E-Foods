@@ -15,10 +15,16 @@ export const setRestaurantPublished = (input: SetRestaurantPublishedInput) =>
   callAdminRpc<SetRestaurantPublishedResult>('adminSetRestaurantPublished', input, { write: true });
 
 type RejectRestaurantPublishResult = {
-  /** False when the same reason was already open (nothing new to tell the owner). */
+  /**
+   * False when there is no owner account to reach -- NOT "nothing happened".
+   * `unchanged` is the no-op; the two were one flag and the console reported a
+   * restaurant with no owner as a duplicate send.
+   */
   notified: boolean;
   publishRejection: { reason: string; rejectedAt: string };
   restaurantId: string;
+  /** The same reason was already open, so nothing was written or sent. */
+  unchanged: boolean;
 };
 
 /** Sends an unpublished restaurant back to its owner; the owner gets the reason by push and email. */
