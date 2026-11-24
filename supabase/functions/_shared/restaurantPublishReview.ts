@@ -52,6 +52,31 @@ const isMissingColumnError = (error: { code?: string | null; message?: string | 
   Boolean(error) && (error?.code === '42703' || error?.code === 'PGRST204');
 
 /**
+ * Once per isolate, not once per read. Every admin console poll and every
+ * partner context read passes through loadPublishRejections, so before the
+ * migration is applied this line would otherwise be the loudest thing in the
+ * logs and bury whatever an operator was actually looking for. The warning is
+ * about a deploy-time condition that does not change while an isolate lives.
+ */
+let warnedAboutMissingColumns = false;
+
+const warnMissingColumnsOnce = (message: string) => {
+  if (warnedAboutMissingColumns) {
+    return;
+  }
+  warnedAboutMissingColumns = true;
+  logEdgeEvent('warn', 'RestaurantApproval publish-rejection columns missing; apply 20261122 migration', {
+    error: message,
+    note: 'logged once per isolate',
+  });
+};
+
+/** Tests that assert on the warning start each case from a clean isolate state. */
+export const resetPublishRejectionColumnWarning = () => {
+  warnedAboutMissingColumns = false;
+};
+
+/**
  * Open rejections by restaurant id. Only restaurants that are NOT published are
  * worth asking about (a live restaurant is never "sent back"), so callers pass
  * those ids and a fully-live list costs no query at all.
@@ -70,9 +95,7 @@ export const loadPublishRejections = async (restaurantIds: string[]): Promise<Ma
 
   if (error) {
     if (isMissingColumnError(error)) {
-      logEdgeEvent('warn', 'RestaurantApproval publish-rejection columns missing; apply 20261122 migration', {
-        error: error.message,
-      });
+      warnMissingColumnsOnce(error.message ?? 'column does not exist');
       return rejections;
     }
     throw new Error(error.message);
@@ -132,6 +155,13 @@ export const clearPublishRejectionOnPublish = async (restaurantId: string, at: s
 
 const truncate = (value: string, max: number) => (value.length > max ? `${value.slice(0, max - 1)}…` : value);
 
+/** The reason split into the lines the admin typed, blanks dropped. */
+const reasonParagraphs = (reason: string) =>
+  reason
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+
 const notifyOwnerOfRejection = async (input: { ownerId: string; reason: string; restaurantId: string; restaurantName: string }) => {
   await notifyUsers([input.ownerId], {
     title: 'Your store needs changes before it goes live',
@@ -156,7 +186,10 @@ const notifyOwnerOfRejection = async (input: { ownerId: string; reason: string; 
         recipientName: recipient.displayName,
         lines: [
           `We reviewed ${input.restaurantName} and it is not live on FEASTY yet. Here is what needs fixing:`,
-          input.reason,
+          // An admin who writes three fixes on three lines gets three
+          // paragraphs: a single line would have run them together, because
+          // the email is HTML and the newlines in it collapse.
+          ...reasonParagraphs(input.reason),
           PUBLISH_REJECTION_NEXT_STEP,
           'We will review it again as soon as you do.',
         ],
@@ -217,9 +250,26 @@ export const adminRejectRestaurantPublish: Handler = async ({ context, data }) =
     fail(412, 'This restaurant has no approval record, so it cannot be sent back.');
   }
 
+  // Sending back means "approved, but not ready for customers yet". A
+  // restaurant whose approval is still pending has not been approved at all,
+  // and one marked unpublished was taken down rather than reviewed; neither is
+  // a state this flow can speak about, and the owner would be told to fix
+  // something that is not what is holding them up.
+  const approvalStatus = sanitizeText(approval.status);
+  if (approvalStatus !== 'approved') {
+    fail(
+      412,
+      `This restaurant is ${approvalStatus || 'not approved'}, not approved and waiting to be published, so it cannot be sent back.`
+    );
+  }
+
   const previous = toPublishRejection(approval);
+  // M1: a no-op (same reason already open) and "nobody to tell" are different
+  // outcomes, and the console used to report both as the first one.
   if (previous && previous.reason === reason) {
-    return json(200, { data: { notified: false, publishRejection: previous, restaurantId } });
+    return json(200, {
+      data: { notified: false, publishRejection: previous, restaurantId, unchanged: true },
+    });
   }
 
   const rejectedAt = nowIso();
@@ -261,9 +311,12 @@ export const adminRejectRestaurantPublish: Handler = async ({ context, data }) =
 
   return json(200, {
     data: {
+      // False here means the restaurant has no owner account to reach, which
+      // the console says out loud rather than calling it a no-op.
       notified: Boolean(ownerId),
       publishRejection: { reason, rejectedAt },
       restaurantId,
+      unchanged: false,
     },
   });
 };

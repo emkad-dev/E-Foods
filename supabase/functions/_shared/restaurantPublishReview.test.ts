@@ -18,7 +18,7 @@ Deno.env.set('RESEND_API_KEY', 'test-resend-key-not-real');
 const { adminDomain } = await import('./domains/admin.ts');
 const { partnerDomain } = await import('./domains/partner.ts');
 const { serviceClient } = await import('./client.ts');
-const { loadPublishRejections } = await import('./restaurantPublishReview.ts');
+const { loadPublishRejections, resetPublishRejectionColumnWarning } = await import('./restaurantPublishReview.ts');
 
 type Row = Record<string, unknown>;
 // deno-lint-ignore no-explicit-any
@@ -298,6 +298,7 @@ Deno.test('reject: stores the reason, audits it, broadcasts, and tells the owner
     expectEqual(response.status, 200, 'status');
     const body = await response.json();
     expectEqual(body.data.notified, true, 'response says the owner was notified');
+    expectEqual(body.data.unchanged, false, 'a new reason is not a no-op');
     expectEqual(body.data.publishRejection.reason, 'Add photos to your menu.', 'response reason trimmed');
 
     const row = approvalRow(world);
@@ -337,7 +338,9 @@ Deno.test('reject: the same reason twice is a no-op; a new reason replaces it an
   try {
     const same = await reject({ restaurantId: 'rest-1', reason: 'Add photos to your menu.' });
     expectEqual(same.status, 200, 'same reason is still 200');
-    expectEqual((await same.json()).data.notified, false, 'same reason does not notify');
+    const sameBody = await same.json();
+    expectEqual(sameBody.data.notified, false, 'same reason does not notify');
+    expectEqual(sameBody.data.unchanged, true, 'same reason reports itself as a no-op');
     expectEqual(approvalRow(world).publishRejectedAt, OPEN_REJECTION.publishRejectedAt, 'rejectedAt untouched');
     expectEqual(world.audit.length, 0, 'same reason is not re-audited');
     expectEqual(world.pushes.length + world.emails.length, 0, 'same reason sends nothing');
@@ -484,6 +487,80 @@ Deno.test('reads: open rejections load by restaurant, and a missing column reads
     installWorld({ approval: OPEN_REJECTION, missingRejectionColumns: true });
     expectEqual((await loadPublishRejections(['rest-1'])).size, 0, 'missing column reads as no rejection');
   } finally {
+    restoreFetch();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Fix round 1
+// ---------------------------------------------------------------------------
+
+Deno.test('reject: a restaurant with no owner is sent back and says so, rather than reading as a no-op', async () => {
+  const world = installWorld({ restaurant: { ownerId: null } });
+  try {
+    const response = await reject({ restaurantId: 'rest-1', reason: 'Add photos.' });
+    expectEqual(response.status, 200, 'status');
+    const body = await response.json();
+    // The pair the console reads: nothing was sent, but something DID change.
+    expectEqual(body.data.notified, false, 'nobody to notify');
+    expectEqual(body.data.unchanged, false, 'the rejection was still written');
+    expectEqual(approvalRow(world).publishRejectionReason, 'Add photos.', 'reason stored');
+    expectEqual(world.audit.length, 1, 'audited');
+    expectEqual(world.pushes.length + world.emails.length, 0, 'nothing sent');
+  } finally {
+    restoreFetch();
+  }
+});
+
+Deno.test('reject: each line of the reason becomes its own email paragraph, escaped', async () => {
+  const world = installWorld({});
+  try {
+    await reject({ restaurantId: 'rest-1', reason: 'Add photos.\n\nFix the <address>.\nSet your hours.' });
+
+    expectEqual(world.emails.length, 1, 'one email');
+    const html = world.emails[0].html;
+    for (const line of ['Add photos.', 'Fix the &lt;address&gt;.', 'Set your hours.']) {
+      expectEqual(html.includes(`line-height:1.6;">${line}</p>`), true, `"${line}" is its own escaped paragraph`);
+    }
+    expectEqual(html.includes('<address>'), false, 'the raw tag never reaches the email');
+    // The blank line between the first two does not become an empty paragraph.
+    expectEqual(html.includes('line-height:1.6;"></p>'), false, 'no empty paragraph');
+  } finally {
+    restoreFetch();
+  }
+});
+
+Deno.test('reject: only an approved restaurant can be sent back', async () => {
+  for (const status of ['pending', 'unpublished']) {
+    const world = installWorld({ approval: { status } });
+    try {
+      expectEqual(await statusOf(reject({ restaurantId: 'rest-1', reason: 'Fix it' })), 412, `${status}: status`);
+      expectEqual(approvalRow(world).publishRejectionReason, null, `${status}: nothing stored`);
+      expectEqual(world.audit.length + world.pushes.length + world.emails.length, 0, `${status}: nothing sent`);
+    } finally {
+      restoreFetch();
+    }
+  }
+});
+
+Deno.test('reads: the missing-column warning is logged once per isolate, not once per poll', async () => {
+  installWorld({ missingRejectionColumns: true });
+  resetPublishRejectionColumnWarning();
+  const originalWarn = console.warn;
+  const warnings: string[] = [];
+  console.warn = (...args: unknown[]) => {
+    warnings.push(args.map(String).join(' '));
+  };
+
+  try {
+    for (let poll = 0; poll < 5; poll += 1) {
+      expectEqual((await loadPublishRejections(['rest-1'])).size, 0, `poll ${poll}: reads as no rejection`);
+    }
+    const matching = warnings.filter((line) => line.includes('publish-rejection columns missing'));
+    expectEqual(matching.length, 1, `five polls logged ${matching.length} warning(s)`);
+  } finally {
+    console.warn = originalWarn;
+    resetPublishRejectionColumnWarning();
     restoreFetch();
   }
 });
