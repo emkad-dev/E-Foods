@@ -13,7 +13,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BusyLabel, MIN_TAP_TARGET, radius, useNotice } from '@feasty/design-system';
 import { toUserMessage } from '../../../../packages/observability/src/userMessage';
-import PublishRejectionBanner from '../../src/components/PublishRejectionBanner';
+import PublishReviewPanel from '../../src/components/PublishReviewPanel';
 import { Skeleton, SkeletonListRow, SkeletonScreen } from '../../src/components/Skeleton';
 import { useAuth } from '../../src/contexts/AuthContext';
 import { formatPartnerOrderStatusLabel } from '../../src/domain/orderActionOutcome';
@@ -291,10 +291,10 @@ export default function PartnerHome() {
 
         {error ? <Text style={styles.errorText}>{error}</Text> : null}
 
-        <PublishRejectionBanner
+        <PublishReviewPanel
           restaurant={restaurant}
           isOwner={Boolean(user?.uid) && restaurant?.ownerId === user?.uid}
-          onResubmitted={reload}
+          onChanged={reload}
         />
 
         {!restaurant ? (

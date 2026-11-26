@@ -61,3 +61,32 @@ export const isSentBackToRestaurant = (restaurant: {
   isPublished?: boolean | null;
   publishRejection?: PublishRejection | null;
 }): boolean => restaurant.isPublished !== true && Boolean(restaurant.publishRejection?.reason);
+
+type PublishReviewState = {
+  isPublished?: boolean | null;
+  publishRejection?: PublishRejection | null;
+  /** When the owner last asked FEASTY to publish; cleared when it is published. */
+  publishRequestedAt?: string | null;
+};
+
+/**
+ * True when the ball is in FEASTY's court: not visible, nothing sent back, and
+ * the owner has asked for a review. This is the state the partner app reports
+ * as "Waiting for FEASTY to review" and the state that makes a second ask a
+ * no-op rather than another nudge.
+ *
+ * A new rejection outranks an old request, which is why the rejection is
+ * checked first: being sent back means the owner has something to do again.
+ */
+export const isAwaitingPublishReview = (restaurant: PublishReviewState): boolean =>
+  restaurant.isPublished !== true &&
+  !isSentBackToRestaurant(restaurant) &&
+  Boolean(typeof restaurant.publishRequestedAt === 'string' && restaurant.publishRequestedAt.trim());
+
+/**
+ * True when the owner has never asked (or was answered and is hidden again):
+ * not visible, nothing sent back, no request outstanding. The one state whose
+ * action is "Ask FEASTY to publish".
+ */
+export const canRequestPublishReview = (restaurant: PublishReviewState): boolean =>
+  restaurant.isPublished !== true && !isSentBackToRestaurant(restaurant) && !isAwaitingPublishReview(restaurant);

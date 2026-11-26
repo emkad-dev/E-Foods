@@ -20,7 +20,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BusyLabel, MIN_TAP_TARGET, radius, useNotice } from '@feasty/design-system';
 import { toUserMessage } from '../../../../packages/observability/src/userMessage';
 import LoadingSkeleton from '../../src/components/LoadingSkeleton';
-import PublishRejectionBanner from '../../src/components/PublishRejectionBanner';
+import PublishReviewPanel from '../../src/components/PublishReviewPanel';
 import { useAuth } from '../../src/contexts/AuthContext';
 import { VERIFIED_LINK_MESSAGE } from '../../src/domain/restaurantLinkCopy';
 import { storeSetupGaps, storeTradingState } from '../../src/domain/storeSetupForm';
@@ -192,10 +192,10 @@ export default function PartnerStoreScreen() {
             {error}
           </Text>
         ) : null}
-        <PublishRejectionBanner
+        <PublishReviewPanel
           restaurant={restaurant}
           isOwner={Boolean(user?.uid) && restaurant?.ownerId === user?.uid}
-          onResubmitted={reload}
+          onChanged={reload}
         />
 
         <View style={styles.card}>

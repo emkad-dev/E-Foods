@@ -183,6 +183,13 @@ export interface RestaurantDocument extends DocumentData {
    * restaurant is published.
    */
   publishRejection?: { reason: string; rejectedAt: string } | null;
+  /**
+   * When the owner last asked FEASTY to publish this restaurant, or null. Set
+   * by partnerResubmitRestaurantForReview and cleared when the restaurant is
+   * published, so it means "a review is outstanding" rather than "was asked
+   * for once". Partner and admin restaurant reads only.
+   */
+  publishRequestedAt?: string | null;
   /** Paystack subaccount that receives this restaurant's settlement split. */
   paystackSubaccountCode?: string | null;
   menu?: MenuCategoryDocument[] | null;

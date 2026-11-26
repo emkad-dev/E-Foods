@@ -18,7 +18,9 @@ Deno.env.set('RESEND_API_KEY', 'test-resend-key-not-real');
 const { adminDomain } = await import('./domains/admin.ts');
 const { partnerDomain } = await import('./domains/partner.ts');
 const { serviceClient } = await import('./client.ts');
-const { loadPublishRejections, resetPublishRejectionColumnWarning } = await import('./restaurantPublishReview.ts');
+const { loadPublishRejections, loadPublishReviewStates, resetPublishRejectionColumnWarning } = await import(
+  './restaurantPublishReview.ts'
+);
 
 type Row = Record<string, unknown>;
 // deno-lint-ignore no-explicit-any
@@ -62,6 +64,8 @@ const OPEN_REJECTION = {
 type Filter = { column: string; kind: 'eq' | 'in' | 'notNull'; value?: unknown };
 
 type World = {
+  /** Writes (not reads) aimed at RestaurantApproval, so a no-op can prove it wrote nothing. */
+  approvalWrites: number;
   audit: Row[];
   broadcasts: unknown[];
   emails: Array<{ subject: string; to: string[]; html: string }>;
@@ -105,6 +109,9 @@ const queryFor = (world: World, table: string) => {
       return op === 'select'
         ? { data: null, error: { code: '42703', message: 'column does not exist' } }
         : { data: null, error: { code: 'PGRST204', message: 'column not in schema cache' } };
+    }
+    if (op !== 'select' && table === 'RestaurantApproval') {
+      world.approvalWrites += 1;
     }
     if (op === 'insert') {
       if (table === 'AdminAuditLog') world.audit.push(payload as Row);
@@ -168,6 +175,7 @@ const originalFetch = globalThis.fetch;
 
 const installWorld = (input: { restaurant?: Row | null; approval?: Row | null; missingRejectionColumns?: boolean }) => {
   const world: World = {
+    approvalWrites: 0,
     audit: [],
     broadcasts: [],
     emails: [],
@@ -388,34 +396,87 @@ Deno.test('reject: before the migration it answers 503 instead of failing obscur
 // partnerResubmitRestaurantForReview
 // ---------------------------------------------------------------------------
 
-Deno.test('resubmit: the owner clears an open rejection, stamped and audited', async () => {
+Deno.test('ask to publish: after being sent back, the owner clears the rejection, stamped and audited', async () => {
   const world = installWorld({ approval: OPEN_REJECTION });
   try {
     const response = await resubmit({ restaurantId: 'rest-1' });
     expectEqual(response.status, 200, 'status');
+    expectEqual((await response.json()).data.alreadyPending, false, 'a first ask is not reported as pending');
     const row = approvalRow(world);
     expectEqual(row.publishRejectionReason, null, 'reason cleared');
     expectEqual(row.publishRejectedAt, null, 'rejectedAt cleared');
     expectEqual(row.publishRejectedByUid, null, 'rejectedBy cleared');
     expectEqual(typeof row.publishResubmittedAt, 'string', 'resubmittedAt stamped');
     expectEqual(world.audit.length, 1, 'one audit row');
-    expectEqual(world.audit[0].action, 'restaurant_publish_resubmitted', 'audit action');
+    expectEqual(world.audit[0].action, 'restaurant_publish_requested', 'audit action');
     expectEqual(world.audit[0].actorUid, 'owner-uid', 'audit actor is the owner');
     expectEqual((world.audit[0].details as Row).previousReason, 'Add photos to your menu.', 'audit keeps the reason');
     expectEqual(world.broadcasts.length, 1, 'restaurants broadcast');
 
     // Back in the waiting list: no open rejection left to read.
-    expectEqual((await loadPublishRejections(['rest-1'])).size, 0, 'no open rejection after resubmit');
-
-    // A second tap finds nothing open.
-    expectEqual(await statusOf(resubmit({ restaurantId: 'rest-1' })), 412, 'second tap');
-    expectEqual(world.audit.length, 1, 'second tap is not audited');
+    expectEqual((await loadPublishRejections(['rest-1'])).size, 0, 'no open rejection after asking');
   } finally {
     restoreFetch();
   }
 });
 
-Deno.test('resubmit: only the owner, and only while a rejection is open', async () => {
+Deno.test('ask to publish: a hidden store that was never sent back can still ask', async () => {
+  const world = installWorld({});
+  try {
+    const response = await resubmit({ restaurantId: 'rest-1' });
+    expectEqual(response.status, 200, 'status');
+    const body = await response.json();
+    expectEqual(body.data.alreadyPending, false, 'a first ask');
+    expectEqual(typeof body.data.resubmittedAt, 'string', 'the response carries the time it was sent');
+    expectEqual(approvalRow(world).publishResubmittedAt, body.data.resubmittedAt, 'stamped on the approval row');
+    expectEqual(world.audit.length, 1, 'audited');
+    expectEqual(world.audit[0].action, 'restaurant_publish_requested', 'audit action');
+    expectEqual((world.audit[0].details as Row).previousReason, null, 'no reason to carry');
+
+    // What the partner app reads back: waiting for FEASTY, nothing sent back.
+    const state = (await loadPublishReviewStates(['rest-1'])).get('rest-1');
+    expectEqual(state?.rejection, null, 'no rejection');
+    expectEqual(state?.requestedAt, body.data.resubmittedAt, 'the request is readable');
+  } finally {
+    restoreFetch();
+  }
+});
+
+Deno.test('ask to publish: a store with no approval row yet gets one, pending, without granting anything', async () => {
+  const world = installWorld({ approval: null });
+  try {
+    const response = await resubmit({ restaurantId: 'rest-1' });
+    expectEqual(response.status, 200, 'status');
+    expectEqual(world.tables.RestaurantApproval.length, 1, 'an approval row was created');
+    const row = approvalRow(world);
+    expectEqual(row.status, 'pending', 'created pending, never approved');
+    expectEqual(typeof row.publishResubmittedAt, 'string', 'stamped');
+    expectEqual(world.audit.length, 1, 'audited');
+  } finally {
+    restoreFetch();
+  }
+});
+
+Deno.test('ask to publish: asking again while a review is outstanding changes nothing', async () => {
+  const world = installWorld({});
+  try {
+    const first = await resubmit({ restaurantId: 'rest-1' });
+    const firstAt = (await first.json()).data.resubmittedAt;
+
+    const second = await resubmit({ restaurantId: 'rest-1' });
+    expectEqual(second.status, 200, 'the second ask still succeeds');
+    const body = await second.json();
+    expectEqual(body.data.alreadyPending, true, 'reported as already pending');
+    expectEqual(body.data.resubmittedAt, firstAt, 'the first request time is what comes back');
+    expectEqual(approvalRow(world).publishResubmittedAt, firstAt, 'the stamp is not moved');
+    expectEqual(world.audit.length, 1, 'not audited twice');
+    expectEqual(world.broadcasts.length, 1, 'not broadcast twice');
+  } finally {
+    restoreFetch();
+  }
+});
+
+Deno.test('ask to publish: a live store is refused, and so is anyone but the owner', async () => {
   let world = installWorld({ approval: OPEN_REJECTION });
   try {
     expectEqual(await statusOf(resubmit({ restaurantId: 'rest-1' }, ownerContext('staff-uid'))), 403, 'staff member');
@@ -424,15 +485,16 @@ Deno.test('resubmit: only the owner, and only while a rejection is open', async 
     expectEqual(approvalRow(world).publishRejectionReason, OPEN_REJECTION.publishRejectionReason, 'still open');
     expectEqual(world.audit.length, 0, 'nothing audited');
 
-    world = installWorld({});
-    expectEqual(await statusOf(resubmit({ restaurantId: 'rest-1' })), 412, 'nothing open');
-    expectEqual(approvalRow(world).publishResubmittedAt, null, 'no stamp without a rejection');
+    world = installWorld({ restaurant: { isPublished: true } });
+    expectEqual(await statusOf(resubmit({ restaurantId: 'rest-1' })), 412, 'already visible');
+    expectEqual(approvalRow(world).publishResubmittedAt, null, 'no stamp on a live store');
 
     world = installWorld({ restaurant: null });
     expectEqual(await statusOf(resubmit({ restaurantId: 'rest-1' })), 404, 'unknown restaurant');
 
     world = installWorld({ missingRejectionColumns: true });
-    expectEqual(await statusOf(resubmit({ restaurantId: 'rest-1' })), 412, 'before the migration');
+    expectEqual(await statusOf(resubmit({ restaurantId: 'rest-1' })), 503, 'before the migration');
+    expectEqual(world.audit.length, 0, 'nothing audited before the migration');
   } finally {
     restoreFetch();
   }
@@ -561,6 +623,40 @@ Deno.test('reads: the missing-column warning is logged once per isolate, not onc
   } finally {
     console.warn = originalWarn;
     resetPublishRejectionColumnWarning();
+    restoreFetch();
+  }
+});
+
+Deno.test('publish: publishing answers an outstanding request, so hiding it later lets the owner ask again', async () => {
+  const world = installWorld({ approval: { publishResubmittedAt: '2026-11-21T08:00:00.000Z' } });
+  try {
+    const response = await publishHandler({
+      context: ADMIN_CONTEXT,
+      data: { restaurantId: 'rest-1', isPublished: true },
+      request: new Request('https://x.test'),
+    });
+
+    expectEqual(response.status, 200, 'status');
+    expectEqual(approvalRow(world).publishResubmittedAt, null, 'the request stamp is cleared');
+    // No rejection was open, so the publish audit does not claim one was.
+    expectEqual((world.audit[0].details as Row).clearedPublishRejection, undefined, 'no rejection claimed');
+    expectEqual((await loadPublishReviewStates(['rest-1'])).size, 0, 'nothing outstanding');
+  } finally {
+    restoreFetch();
+  }
+});
+
+Deno.test('publish: an approval row with nothing outstanding costs no write', async () => {
+  const world = installWorld({});
+  try {
+    await publishHandler({
+      context: ADMIN_CONTEXT,
+      data: { restaurantId: 'rest-1', isPublished: true },
+      request: new Request('https://x.test'),
+    });
+
+    expectEqual(world.approvalWrites, 0, 'the approval row was not rewritten');
+  } finally {
     restoreFetch();
   }
 });

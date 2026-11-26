@@ -39,7 +39,7 @@ import {
 } from '@feasty/design-system';
 import { toUserMessage } from '../../../../packages/observability/src/userMessage';
 import LoadingSkeleton from '../../src/components/LoadingSkeleton';
-import PublishRejectionBanner from '../../src/components/PublishRejectionBanner';
+import PublishReviewPanel from '../../src/components/PublishReviewPanel';
 import {
   ADDRESS_SENT_NOTICE,
   DEVICE_POSITION_MESSAGES,
@@ -466,11 +466,11 @@ export default function StoreDetailsScreen() {
             {error}
           </Text>
         ) : null}
-        <PublishRejectionBanner
+        <PublishReviewPanel
           restaurant={restaurant}
           isOwner={isStoreOwner}
           mode="reason-only"
-          onResubmitted={reload}
+          onChanged={reload}
         />
 
         <View style={styles.card}>
@@ -754,9 +754,9 @@ export default function StoreDetailsScreen() {
             <View style={styles.toggleLabelGroup}>
               <Text style={styles.toggleLabel}>Visible to customers</Text>
               <Text style={styles.toggleCaption}>
-                {isPublished
+                {restaurant?.isPublished === true
                   ? 'FEASTY publishes your store after review. You can hide it here at any time - saved with this screen.'
-                  : 'FEASTY publishes your store after review. You cannot turn this on yourself.'}
+                  : 'FEASTY publishes your store after a review you ask for below.'}
               </Text>
             </View>
             <Switch
@@ -773,13 +773,12 @@ export default function StoreDetailsScreen() {
               {...switchColorProps(isPublished, partnerTheme.accentSoft, partnerTheme.accent)}
             />
           </View>
-          {!isPublished ? (
-            <PublishRejectionBanner
-              restaurant={restaurant}
-              isOwner={isStoreOwner}
-              mode="action"
-              onResubmitted={reload}
-            />
+          {/*
+            Keyed to the SAVED record like the switch above it: the ask is about
+            the store FEASTY can see, not about an unsaved draft.
+          */}
+          {restaurant?.isPublished !== true ? (
+            <PublishReviewPanel restaurant={restaurant} isOwner={isStoreOwner} mode="action" onChanged={reload} />
           ) : null}
           <View style={styles.toggleRow}>
             <View style={styles.toggleLabelGroup}>

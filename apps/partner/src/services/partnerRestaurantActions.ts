@@ -62,10 +62,16 @@ export const savePartnerRestaurantMenu = async (restaurantId: string, menu: Part
   }, { write: true });
 };
 
-// The owner's answer to "sent back for changes": clears the admin's rejection
-// so the store returns to the publish queue. Owner only, server-enforced.
-export const resubmitRestaurantForReview = async (restaurantId: string) =>
-  callPartnerBackendRpc<{ restaurantId: string; resubmittedAt: string }>(
+/**
+ * "Please make my store visible": valid for any hidden store, whether or not
+ * FEASTY sent it back first, since a partner cannot publish their own store.
+ * Owner only and idempotent, both server-enforced -- asking again while a
+ * review is outstanding returns the first request's time and changes nothing.
+ *
+ * The RPC action keeps its original name; only the idea it serves was renamed.
+ */
+export const requestStorePublish = async (restaurantId: string) =>
+  callPartnerBackendRpc<{ alreadyPending: boolean; restaurantId: string; resubmittedAt: string }>(
     'partnerResubmitRestaurantForReview',
     { restaurantId },
     { write: true }
