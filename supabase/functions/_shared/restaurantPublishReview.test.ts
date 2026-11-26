@@ -21,6 +21,10 @@ const { serviceClient } = await import('./client.ts');
 const { loadPublishRejections, loadPublishReviewStates, resetPublishRejectionColumnWarning } = await import(
   './restaurantPublishReview.ts'
 );
+// The REAL gate placeCustomerOrder applies to an approval row, so the
+// end-to-end case below asserts what a customer's checkout would actually hit
+// rather than a restatement of it.
+const { isRestaurantApprovedForOrders } = await import('./restaurants.ts');
 
 type Row = Record<string, unknown>;
 // deno-lint-ignore no-explicit-any
@@ -118,6 +122,17 @@ const queryFor = (world: World, table: string) => {
       else rows().push(payload as Row);
       return { data: null, error: null };
     }
+    if (op === 'upsert') {
+      const next = payload as Row;
+      const existing = rows().find((row) => row.restaurantId === next.restaurantId);
+      if (existing) {
+        Object.assign(existing, next);
+      } else {
+        // The table's own default for a row created without one.
+        rows().push({ status: 'pending', ...next });
+      }
+      return { data: returning ? [{ ...next }] : null, error: null };
+    }
     const hit = rows().filter(matches);
     if (op === 'update') {
       for (const row of hit) Object.assign(row, payload);
@@ -134,6 +149,14 @@ const queryFor = (world: World, table: string) => {
     },
     update: (next: Row) => {
       op = 'update';
+      payload = next;
+      return builder;
+    },
+    // PostgREST semantics: insert, or update ONLY the columns given. The
+    // conflict target is always restaurantId here, which is how the real table
+    // is keyed for these writes.
+    upsert: (next: Row) => {
+      op = 'upsert';
       payload = next;
       return builder;
     },
@@ -365,17 +388,16 @@ Deno.test('reject: the same reason twice is a no-op; a new reason replaces it an
   }
 });
 
-Deno.test('reject: refused for a live restaurant, an unknown one, or one without an approval row', async () => {
+Deno.test('reject: refused for a live restaurant and for an unknown one', async () => {
+  // A missing approval row is NOT a refusal any more: see the no-row case below.
   let world = installWorld({ restaurant: { isPublished: true } });
   try {
     expectEqual(await statusOf(reject({ restaurantId: 'rest-1', reason: 'Fix it' })), 412, 'live restaurant');
     expectEqual(approvalRow(world).publishRejectionReason, null, 'nothing stored for a live restaurant');
+    expectEqual(world.audit.length + world.pushes.length + world.emails.length, 0, 'nothing audited or sent');
 
     world = installWorld({ restaurant: null });
     expectEqual(await statusOf(reject({ restaurantId: 'rest-1', reason: 'Fix it' })), 404, 'unknown restaurant');
-
-    world = installWorld({ approval: null });
-    expectEqual(await statusOf(reject({ restaurantId: 'rest-1', reason: 'Fix it' })), 412, 'no approval row');
     expectEqual(world.audit.length + world.pushes.length + world.emails.length, 0, 'nothing audited or sent');
   } finally {
     restoreFetch();
@@ -442,16 +464,18 @@ Deno.test('ask to publish: a hidden store that was never sent back can still ask
   }
 });
 
-Deno.test('ask to publish: a store with no approval row yet gets one, pending, without granting anything', async () => {
+Deno.test('ask to publish: a store with no approval row does NOT get a pending one', async () => {
+  // The bug this exists to stop: a 'pending' row created by the owner pressing
+  // a button made the store unorderable for good once it was published,
+  // because order placement refuses any row that is not approved.
   const world = installWorld({ approval: null });
   try {
     const response = await resubmit({ restaurantId: 'rest-1' });
-    expectEqual(response.status, 200, 'status');
-    expectEqual(world.tables.RestaurantApproval.length, 1, 'an approval row was created');
-    const row = approvalRow(world);
-    expectEqual(row.status, 'pending', 'created pending, never approved');
-    expectEqual(typeof row.publishResubmittedAt, 'string', 'stamped');
-    expectEqual(world.audit.length, 1, 'audited');
+    expectEqual(response.status, 200, 'the ask still succeeds');
+    expectEqual(world.tables.RestaurantApproval.length, 0, 'no approval row was created');
+    expectEqual(world.audit.length, 1, 'the ask is recorded in the audit log instead');
+    expectEqual(world.audit[0].action, 'restaurant_publish_requested', 'audit action');
+    expectEqual(world.broadcasts.length, 1, 'clients still refresh');
   } finally {
     restoreFetch();
   }
@@ -592,16 +616,37 @@ Deno.test('reject: each line of the reason becomes its own email paragraph, esca
   }
 });
 
-Deno.test('reject: only an approved restaurant can be sent back', async () => {
-  for (const status of ['pending', 'unpublished']) {
+Deno.test('reject: any unpublished restaurant can be sent back, whatever its approval row says', async () => {
+  // Round 3: gating this on status 'approved' left a partner-created store
+  // (pending, or no row at all) unable to be told what to fix.
+  for (const status of ['pending', 'approved', 'unpublished']) {
     const world = installWorld({ approval: { status } });
     try {
-      expectEqual(await statusOf(reject({ restaurantId: 'rest-1', reason: 'Fix it' })), 412, `${status}: status`);
-      expectEqual(approvalRow(world).publishRejectionReason, null, `${status}: nothing stored`);
-      expectEqual(world.audit.length + world.pushes.length + world.emails.length, 0, `${status}: nothing sent`);
+      const response = await reject({ restaurantId: 'rest-1', reason: 'Fix it' });
+      expectEqual(response.status, 200, `${status}: status`);
+      expectEqual(approvalRow(world).publishRejectionReason, 'Fix it', `${status}: reason stored`);
+      expectEqual(approvalRow(world).status, status, `${status}: the approval status is left alone`);
+      expectEqual(world.audit.length, 1, `${status}: audited`);
     } finally {
       restoreFetch();
     }
+  }
+});
+
+Deno.test('reject: a restaurant with no approval row at all can still be sent back', async () => {
+  const world = installWorld({ approval: null });
+  try {
+    const response = await reject({ restaurantId: 'rest-1', reason: 'Add your menu photos.' });
+    expectEqual(response.status, 200, 'status');
+    expectEqual(world.tables.RestaurantApproval.length, 1, 'a row was created to carry the reason');
+    const row = approvalRow(world);
+    expectEqual(row.publishRejectionReason, 'Add your menu photos.', 'reason stored');
+    // Created without a status, so it cannot claim the store is approved --
+    // and publishing is what sets that (see the end-to-end case below).
+    expectEqual(row.status, 'pending', 'the table default, not a claim this flow made');
+    expectEqual(world.pushes.length, 1, 'the owner is told');
+  } finally {
+    restoreFetch();
   }
 });
 
@@ -656,6 +701,94 @@ Deno.test('publish: an approval row with nothing outstanding costs no write', as
     });
 
     expectEqual(world.approvalWrites, 0, 'the approval row was not rewritten');
+  } finally {
+    restoreFetch();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Round 3: asking for a review must never cost the store a sale
+// ---------------------------------------------------------------------------
+
+Deno.test('end to end: a partner-created store asks, an admin publishes, and a customer order is accepted', async () => {
+  const world = installWorld({ approval: null, restaurant: { ownerId: 'owner-uid', isPublished: false } });
+  try {
+    expectEqual((await resubmit({ restaurantId: 'rest-1' })).status, 200, 'the owner asks');
+    expectEqual(world.tables.RestaurantApproval.length, 0, 'still no approval row');
+
+    const published = await publishHandler({
+      context: ADMIN_CONTEXT,
+      data: { restaurantId: 'rest-1', isPublished: true },
+      request: new Request('https://x.test'),
+    });
+    expectEqual(published.status, 200, 'the admin publishes');
+    expectEqual(world.tables.RestaurantRecord[0].isPublished, true, 'live');
+
+    // Publishing IS the approval: the row now exists and says so, with this
+    // admin recorded against it.
+    expectEqual(world.tables.RestaurantApproval.length, 1, 'an approval row was created by publishing');
+    const approval = approvalRow(world);
+    expectEqual(approval.status, 'approved', 'approved');
+    expectEqual(approval.approvedByUid, 'admin-uid', 'recorded against the admin who published');
+    expectEqual(typeof approval.approvedAt, 'string', 'approvedAt stamped');
+
+    // The checkout gate itself, not a paraphrase of it.
+    expectEqual(isRestaurantApprovedForOrders(approval), true, 'placeCustomerOrder would accept this restaurant');
+  } finally {
+    restoreFetch();
+  }
+});
+
+Deno.test('publish: a pending approval row is lifted to approved rather than left to 412 every checkout', async () => {
+  const world = installWorld({ approval: { status: 'pending', publishResubmittedAt: '2026-11-25T09:00:00.000Z' } });
+  try {
+    await publishHandler({
+      context: ADMIN_CONTEXT,
+      data: { restaurantId: 'rest-1', isPublished: true },
+      request: new Request('https://x.test'),
+    });
+
+    const approval = approvalRow(world);
+    expectEqual(approval.status, 'approved', 'lifted to approved');
+    expectEqual(approval.publishResubmittedAt, null, 'the request is answered');
+    expectEqual(isRestaurantApprovedForOrders(approval), true, 'orderable');
+  } finally {
+    restoreFetch();
+  }
+});
+
+Deno.test('publish: an already-approved row keeps who approved it', async () => {
+  const world = installWorld({
+    approval: { status: 'approved', approvedByUid: 'first-admin', approvedAt: '2026-10-01T00:00:00.000Z' },
+  });
+  try {
+    await publishHandler({
+      context: ADMIN_CONTEXT,
+      data: { restaurantId: 'rest-1', isPublished: true },
+      request: new Request('https://x.test'),
+    });
+
+    const approval = approvalRow(world);
+    expectEqual(approval.approvedByUid, 'first-admin', 'the original approval attribution stands');
+    expectEqual(approval.approvedAt, '2026-10-01T00:00:00.000Z', 'and its time');
+    expectEqual(world.approvalWrites, 0, 'nothing outstanding and already approved: no write at all');
+  } finally {
+    restoreFetch();
+  }
+});
+
+Deno.test('publish: before the migration, publishing still approves the store', async () => {
+  const world = installWorld({ approval: { status: 'pending' }, missingRejectionColumns: true });
+  try {
+    const response = await publishHandler({
+      context: ADMIN_CONTEXT,
+      data: { restaurantId: 'rest-1', isPublished: true },
+      request: new Request('https://x.test'),
+    });
+
+    expectEqual(response.status, 200, 'status');
+    expectEqual(approvalRow(world).status, 'approved', 'approved without the review columns');
+    expectEqual(isRestaurantApprovedForOrders(approvalRow(world)), true, 'orderable');
   } finally {
     restoreFetch();
   }

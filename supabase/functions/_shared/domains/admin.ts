@@ -114,7 +114,7 @@ import { fail, json } from '../rpc/respond.ts';
 import { assertRestaurantLocationAllowsPublish } from '../restaurantLocation.ts';
 import {
   adminRejectRestaurantPublish,
-  clearPublishRejectionOnPublish,
+  approveAndClearPublishReview,
   withPublishRejections,
 } from '../restaurantPublishReview.ts';
 import {
@@ -2060,9 +2060,13 @@ const adminSetRestaurantPublished: Handler = async ({ context, data }) => {
     fail(404, 'The selected restaurant could not be found.');
   }
 
-  // Publishing answers any "sent back" rejection that was still open, so it
-  // must not linger and resurface the next time the restaurant is unpublished.
-  const clearedPublishRejection = isPublished ? await clearPublishRejectionOnPublish(restaurantId, updatedAt) : false;
+  // Publishing IS the approval: it records this admin's decision on the
+  // approval row (creating it if the partner made the store themselves) and
+  // answers anything outstanding, so a published store can never be one that
+  // order placement then refuses. See approveAndClearPublishReview.
+  const clearedPublishRejection = isPublished
+    ? await approveAndClearPublishReview(restaurantId, context.uid, updatedAt)
+    : false;
 
   await createAuditEntry(
     context.uid,

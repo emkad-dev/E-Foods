@@ -58,6 +58,28 @@ export const RESTAURANT_COLUMNS =
 
 export const RESTAURANT_APPROVAL_COLUMNS = 'restaurantId,status,approvedByUid,approvedAt';
 
+/**
+ * The order-placement gate's reading of an approval row: a restaurant takes
+ * orders unless its row SAYS something other than approved.
+ *
+ * A missing row, or a row with no status, passes -- that is the pre-existing
+ * contract (restaurants predate the approval table, and the published flag is
+ * the other half of the gate), and it is why this is phrased as "not refused"
+ * rather than "approved".
+ *
+ * Shared because it was written out twice inside placeCustomerOrder, and a
+ * rule that decides whether money can be taken must not be able to drift
+ * between the single-store and multi-store paths. adminSetRestaurantPublished
+ * relies on it too: publishing a store upserts this row to approved, so there
+ * is no such thing as a published store this gate refuses.
+ */
+export const isRestaurantApprovedForOrders = (
+  approval: { status?: string | null } | null | undefined
+): boolean => {
+  const status = sanitizeOptionalText(approval?.status);
+  return !status || status === 'approved';
+};
+
 export const DEFAULT_DELIVERY_TIME = '25-35 min';
 
 export const normalizeOperatingTime = (value: unknown, fieldLabel: string) => {

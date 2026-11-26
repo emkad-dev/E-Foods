@@ -168,52 +168,104 @@ export const withPublishRejections = async <T extends { id: string; isPublished?
 };
 
 /**
- * Publishing answers everything outstanding: an open rejection and a pending
- * request both go, so that unpublishing the store later leaves the owner able
- * to ask again rather than looking like they already have. Returns whether a
- * rejection was open, for the publish audit entry.
+ * PUBLISHING IS THE APPROVAL.
  *
- * Reads before writing so the return value is honest and so an approval row
- * with nothing on it costs no write. Never blocks a publish: before the
- * migration there is nothing to clear.
+ * Order placement refuses a restaurant whose approval row says anything other
+ * than approved (isRestaurantApprovedForOrders), so a store that is published
+ * while its row reads pending is visible, orderable-looking, and 412s every
+ * checkout -- for good, since nothing else ever revisits that row. An admin
+ * putting a store in front of customers is the decision that row records, so
+ * this makes it say so: the row is created if it is missing and lifted to
+ * approved if it is not, in the same write that clears anything outstanding
+ * (an open rejection and a pending request both go, so a store hidden again
+ * later can ask afresh).
+ *
+ * `approvedByUid` / `approvedAt` are stamped only when the row is not already
+ * approved, so re-publishing never overwrites who approved the partner in the
+ * first place.
+ *
+ * Returns whether a rejection was open, for the publish audit entry. It must
+ * never block a publish, so before the migration it retries without the
+ * publish-review columns rather than failing: the approval still lands.
  */
-export const clearPublishRejectionOnPublish = async (restaurantId: string, at: string): Promise<boolean> => {
-  const { data: approval, error: readError } = await serviceClient
+export const approveAndClearPublishReview = async (
+  restaurantId: string,
+  adminUid: string,
+  at: string
+): Promise<boolean> => {
+  let approval: PublishRejectionRow | null = null;
+  let reviewColumnsMissing = false;
+
+  const read = await serviceClient
     .from('RestaurantApproval')
     .select(PUBLISH_REJECTION_COLUMNS)
     .eq('restaurantId', restaurantId)
     .maybeSingle<PublishRejectionRow>();
 
-  if (readError) {
-    if (isMissingColumnError(readError)) {
-      return false;
+  if (read.error) {
+    if (!isMissingColumnError(read.error)) {
+      throw new Error(read.error.message);
     }
-    throw new Error(readError.message);
+    reviewColumnsMissing = true;
+    warnMissingColumnsOnce(read.error.message ?? 'column does not exist');
+    // Still needed: whether this store is approved at all is what decides if
+    // it can take an order, and that column has always existed.
+    const statusOnly = await serviceClient
+      .from('RestaurantApproval')
+      .select('restaurantId,status')
+      .eq('restaurantId', restaurantId)
+      .maybeSingle<PublishRejectionRow>();
+    if (statusOnly.error) {
+      throw new Error(statusOnly.error.message);
+    }
+    approval = statusOnly.data ?? null;
+  } else {
+    approval = read.data ?? null;
   }
 
-  const hadRejection = Boolean(toPublishRejection(approval));
-  const hadRequest = Boolean(sanitizeText(approval?.publishResubmittedAt));
-  if (!approval || (!hadRejection && !hadRequest)) {
+  const hadRejection = !reviewColumnsMissing && Boolean(toPublishRejection(approval));
+  const hadRequest = !reviewColumnsMissing && Boolean(sanitizeText(approval?.publishResubmittedAt));
+  const needsApproval = !approval || sanitizeText(approval.status) !== 'approved';
+
+  if (!needsApproval && !hadRejection && !hadRequest) {
     return false;
   }
 
-  const { error: clearError } = await serviceClient
-    .from('RestaurantApproval')
-    .update({
-      publishRejectionReason: null,
-      publishRejectedAt: null,
-      publishRejectedByUid: null,
-      publishResubmittedAt: null,
-      updatedAt: at,
-    })
-    .eq('restaurantId', restaurantId);
+  const clearedStamps = {
+    publishRejectionReason: null,
+    publishRejectedAt: null,
+    publishRejectedByUid: null,
+    publishResubmittedAt: null,
+  };
+  const approvalFields = needsApproval ? { status: 'approved', approvedByUid: adminUid, approvedAt: at } : {};
 
-  if (clearError) {
-    if (isMissingColumnError(clearError)) {
-      return false;
+  const write = async (withStamps: boolean) =>
+    await serviceClient.from('RestaurantApproval').upsert(
+      {
+        restaurantId,
+        ...approvalFields,
+        ...(withStamps ? clearedStamps : {}),
+        updatedAt: at,
+      },
+      { onConflict: 'restaurantId' }
+    );
+
+  const written = await write(!reviewColumnsMissing);
+  if (written.error) {
+    if (!isMissingColumnError(written.error) || !needsApproval) {
+      if (isMissingColumnError(written.error)) {
+        return false;
+      }
+      throw new Error(written.error.message);
     }
-    throw new Error(clearError.message);
+    // The approval matters more than the stamps there is nothing to clear in.
+    const retried = await write(false);
+    if (retried.error) {
+      throw new Error(retried.error.message);
+    }
+    return false;
   }
+
   return hadRejection;
 };
 
@@ -310,23 +362,14 @@ export const adminRejectRestaurantPublish: Handler = async ({ context, data }) =
     }
     throw new Error(approvalError.message);
   }
-  if (!approval) {
-    fail(412, 'This restaurant has no approval record, so it cannot be sent back.');
-  }
 
-  // Sending back means "approved, but not ready for customers yet". A
-  // restaurant whose approval is still pending has not been approved at all,
-  // and one marked unpublished was taken down rather than reviewed; neither is
-  // a state this flow can speak about, and the owner would be told to fix
-  // something that is not what is holding them up.
-  const approvalStatus = sanitizeText(approval.status);
-  if (approvalStatus !== 'approved') {
-    fail(
-      412,
-      `This restaurant is ${approvalStatus || 'not approved'}, not approved and waiting to be published, so it cannot be sent back.`
-    );
-  }
-
+  // Deliberately NOT gated on the approval row. "Not published" is the whole
+  // precondition (the already-live check above is the other half), because the
+  // row may legitimately be missing or pending: a partner-created store has no
+  // row until an admin publishes it, and telling that owner what to fix is
+  // exactly as useful as telling any other. The row is created here if need be,
+  // without a status, so this flow never claims anything about approval -- and
+  // publishing lifts it to approved either way (approveAndClearPublishReview).
   const previous = toPublishRejection(approval);
   // M1: a no-op (same reason already open) and "nobody to tell" are different
   // outcomes, and the console used to report both as the first one.
@@ -337,22 +380,26 @@ export const adminRejectRestaurantPublish: Handler = async ({ context, data }) =
   }
 
   const rejectedAt = nowIso();
-  const { data: updated, error: updateError } = await serviceClient
-    .from('RestaurantApproval')
-    .update({
+  // Upsert, not update: a store with no approval row still has to be able to
+  // carry a reason, and the reason is the entire message to the owner. No
+  // `status` is written, so an existing row keeps the one it has and a new row
+  // takes the table's own default.
+  const { error: updateError } = await serviceClient.from('RestaurantApproval').upsert(
+    {
+      restaurantId,
       publishRejectionReason: reason,
       publishRejectedAt: rejectedAt,
       publishRejectedByUid: context.uid,
+      publishResubmittedAt: null,
       updatedAt: rejectedAt,
-    })
-    .eq('restaurantId', restaurantId)
-    .select('restaurantId')
-    .maybeSingle<{ restaurantId: string }>();
+    },
+    { onConflict: 'restaurantId' }
+  );
   if (updateError) {
+    if (isMissingColumnError(updateError)) {
+      fail(503, 'Sending a restaurant back needs a database update that has not been applied yet.');
+    }
     throw new Error(updateError.message);
-  }
-  if (!updated) {
-    fail(404, 'The selected restaurant could not be found.');
   }
 
   await createAuditEntry(context.uid, 'restaurant_publish_rejected', 'restaurant', restaurantId, {
@@ -455,6 +502,15 @@ export const partnerResubmitRestaurantForReview: Handler = async ({ context, dat
     updatedAt: resubmittedAt,
   };
 
+  // THE ASK NEVER CREATES AN APPROVAL ROW. It used to insert one with status
+  // 'pending' for a partner-created store, and order placement refuses any row
+  // that is not approved -- so a store that asked and was then published 412'd
+  // every checkout, permanently, because of a button the owner pressed. The
+  // stamp is a convenience (it is what shows "Waiting for FEASTY to review"
+  // after a reload); the store being unpublished is what actually puts it in
+  // front of an admin, and the audit entry below is the durable record that the
+  // owner asked. So when there is no row, the ask is simply recorded and
+  // answered -- nothing is written that could speak about approval.
   if (approval) {
     const { error: updateError } = await serviceClient
       .from('RestaurantApproval')
@@ -465,20 +521,6 @@ export const partnerResubmitRestaurantForReview: Handler = async ({ context, dat
         fail(503, MIGRATION_PENDING_MESSAGE);
       }
       throw new Error(updateError.message);
-    }
-  } else {
-    // A store the partner created themselves has no approval row yet. 'pending'
-    // is the truthful status for one FEASTY has not published, and it grants
-    // nothing: order placement requires 'approved', and an unpublished store
-    // takes no orders anyway.
-    const { error: insertError } = await serviceClient
-      .from('RestaurantApproval')
-      .insert({ restaurantId, status: 'pending', createdAt: resubmittedAt, ...stamp });
-    if (insertError) {
-      if (isMissingColumnError(insertError)) {
-        fail(503, MIGRATION_PENDING_MESSAGE);
-      }
-      throw new Error(insertError.message);
     }
   }
 

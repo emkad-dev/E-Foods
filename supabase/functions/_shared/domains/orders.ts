@@ -105,7 +105,7 @@ import {
 } from '../promoCodes.ts';
 import { broadcastOrderChanged, broadcastSupportInboxChanged, broadcastSupportThreadChanged } from '../realtime.ts';
 import { resolveModifierSelections } from '../itemModifiers.ts';
-import { loadRestaurantById, type RestaurantRecordRow } from '../restaurants.ts';
+import { isRestaurantApprovedForOrders, loadRestaurantById, type RestaurantRecordRow } from '../restaurants.ts';
 import { ORDER_ACTIONS } from '../rpc/actions.ts';
 import type { JsonObject } from '../rpc/coercion.ts';
 import {
@@ -826,7 +826,7 @@ const prepareCustomerOrderDraft = async (
         fail(412, 'This restaurant is not accepting orders right now.');
       }
 
-      if (sanitizeOptionalText(approval?.status) && sanitizeText(approval?.status) !== 'approved') {
+      if (!isRestaurantApprovedForOrders(approval)) {
         fail(412, 'This restaurant is not accepting orders right now.');
       }
 
@@ -915,7 +915,7 @@ const prepareCustomerOrderDraft = async (
     fail(412, 'This restaurant is not accepting orders right now.');
   }
 
-  if (sanitizeOptionalText(approval?.status) && sanitizeText(approval?.status) !== 'approved') {
+  if (!isRestaurantApprovedForOrders(approval)) {
     fail(412, 'This restaurant is not accepting orders right now.');
   }
 
