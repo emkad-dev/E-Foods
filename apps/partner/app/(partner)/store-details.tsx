@@ -762,9 +762,13 @@ export default function StoreDetailsScreen() {
             <Switch
               style={switchControlStyle}
               value={isPublished}
-              disabled={!isPublished}
-              // Only ever called with false while the store is live: the
-              // control is not interactive in the hidden state.
+              // Read off the SAVED record, not the draft above it: keyed to the
+              // draft, one accidental tap disabled the control it had just
+              // switched off, so the store could not be put back without
+              // leaving the screen and losing every other unsaved edit. What a
+              // partner may not do is publish a store FEASTY has not published,
+              // and that is a fact about the saved row.
+              disabled={restaurant?.isPublished !== true}
               onValueChange={handlePublishToggle}
               {...switchColorProps(isPublished, partnerTheme.accentSoft, partnerTheme.accent)}
             />
