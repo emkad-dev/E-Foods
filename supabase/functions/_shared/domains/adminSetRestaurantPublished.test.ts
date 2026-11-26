@@ -138,18 +138,29 @@ const installMocks = (initialRestaurant: RestaurantRow | null): MockState => {
       };
     }
 
-    // Publishing clears any open "sent back" rejection (restaurantPublishReview.ts,
-    // tested there). None is open in these fixtures, so the clear matches no row.
+    // Publishing clears any open "sent back" rejection and any outstanding
+    // request (restaurantPublishReview.ts, tested there). These fixtures hold
+    // neither, so the read below finds nothing and no write follows.
     if (table === 'RestaurantApproval') {
       return {
+        select: () => ({
+          eq: () => ({
+            maybeSingle: async () => ({
+              data: {
+                restaurantId: state.restaurant?.id ?? 'unknown',
+                status: 'approved',
+                publishRejectionReason: null,
+                publishRejectedAt: null,
+                publishResubmittedAt: null,
+              },
+              error: null,
+            }),
+          }),
+        }),
         update: (payload: Record<string, unknown>) => {
           state.approvalUpdates.push(payload);
           return {
-            eq: () => ({
-              not: () => ({
-                select: async () => ({ data: [], error: null }),
-              }),
-            }),
+            eq: async () => ({ data: null, error: null }),
           };
         },
       };

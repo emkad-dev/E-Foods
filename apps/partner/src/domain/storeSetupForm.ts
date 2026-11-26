@@ -98,7 +98,9 @@ export const STORE_SETUP_MESSAGES = {
   number: 'Use a number here, or clear the field to leave it unset.',
   negative: 'Use zero or more.',
   coordinatePair: 'Latitude and longitude go together - add both, or clear both.',
-  location: 'Add both latitude and longitude before making this store visible.',
+  // Not "before making this store visible": FEASTY publishes a store, the
+  // partner does not. The rule is about what a visible store must hold.
+  location: 'Add both latitude and longitude - a store cannot be visible to customers without a map location.',
   locationInvalid:
     'These coordinates cannot be a restaurant - 0 and 0, or numbers off the map. Use my current location or search for your address.',
   // Same words the server answers with, so the form and a refused save agree.
