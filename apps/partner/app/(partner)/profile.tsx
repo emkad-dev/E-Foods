@@ -256,8 +256,8 @@ export default function PartnerStoreScreen() {
               two never carry different stories about the same store. */}
           {restaurant && !visible ? (
             <Text style={styles.helperNote}>
-              Customers cannot see this store at all while it is hidden. Ask FEASTY to publish it from Store
-              details.
+              Customers cannot see this store at all while it is hidden. Use Ask FEASTY to publish, under
+              Visibility in Store details.
             </Text>
           ) : null}
           {restaurant && visible && !paused && tradingState === 'closed' ? (

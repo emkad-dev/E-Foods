@@ -348,14 +348,14 @@ Deno.test('reject: stores the reason, audits it, broadcasts, and tells the owner
     expectEqual(world.pushes.length, 1, 'exactly one push');
     expectEqual(world.pushes[0].to, 'ExponentPushToken[owner-device]', 'push to the owner');
     expectEqual(world.pushes[0].body.includes('Add photos to your menu.'), true, 'push carries the reason');
-    expectEqual(world.pushes[0].body.includes('Send for review'), true, 'push says what to do');
+    expectEqual(world.pushes[0].body.includes('Ask FEASTY to publish'), true, 'push names the button to tap');
     expectEqual(world.pushes[0].data.app, 'partner', 'push opens the partner app');
 
     expectEqual(world.emails.length, 1, 'exactly one email');
     expectEqual(world.emails[0].to, ['owner@example.test'], 'email to the owner');
     expectEqual(world.emails[0].html.includes('Add photos to your menu.'), true, 'email carries the reason');
     expectEqual(
-      world.emails[0].html.includes('Fix this in the FEASTY Partner app, then tap Send for review.'),
+      world.emails[0].html.includes('Fix this in the FEASTY Partner app, then tap Ask FEASTY to publish.'),
       true,
       'email says what to do'
     );

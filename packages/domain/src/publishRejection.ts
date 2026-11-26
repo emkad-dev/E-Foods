@@ -1,8 +1,8 @@
 /**
  * "Sent back to the restaurant": an admin declined to publish an approved
  * restaurant, with a reason the owner can act on. The owner fixes it in the
- * partner app and taps Send for review, which clears the rejection and puts
- * the restaurant back in the admin's waiting-to-publish list.
+ * partner app and taps Ask FEASTY to publish, which clears the rejection and
+ * puts the restaurant back in the admin's waiting-to-publish list.
  *
  * Shared by the edge functions (which store it on RestaurantApproval, see
  * supabase/migrations/20261122_restaurant_publish_rejection.sql), the partner
@@ -13,8 +13,15 @@
 /** Long enough for a short list of fixes; short enough to fit a push body. */
 export const PUBLISH_REJECTION_REASON_MAX_LENGTH = 500;
 
-/** What the owner is told to do, in the push, the email and the banner. */
-export const PUBLISH_REJECTION_NEXT_STEP = 'Fix this in the FEASTY Partner app, then tap Send for review.';
+/**
+ * What the owner is told to do, in the push, the email and the banner.
+ *
+ * It names the button exactly as the app draws it. The first wording named a
+ * control that no longer exists, so an owner reading it had to guess which tap
+ * was meant.
+ */
+export const PUBLISH_REJECTION_NEXT_STEP =
+  'Fix this in the FEASTY Partner app, then tap Ask FEASTY to publish.';
 
 export type PublishRejection = {
   reason: string;
@@ -35,8 +42,8 @@ export const normalizePublishRejectionReason = (value: unknown): string | null =
 
 /**
  * The open rejection held by a RestaurantApproval row, or null. A rejection is
- * open only while BOTH the reason and the time are set; Send for review and
- * Publish clear both.
+ * open only while BOTH the reason and the time are set; asking FEASTY to
+ * publish and publishing both clear them.
  */
 export const toPublishRejection = (
   row:

@@ -323,14 +323,14 @@ const normalizePartnerMenuInput = (menu: unknown) => {
 };
 
 export const PARTNER_PUBLISH_IS_ADMIN_ONLY_MESSAGE =
-  'Only FEASTY can put your store in front of customers. Finish your setup, then tap Send for review.';
+  'Only FEASTY can put your store in front of customers. Finish your setup, then tap Ask FEASTY to publish.';
 
 /**
  * What `isPublished` this save leaves behind.
  *
  * GOING LIVE IS ADMIN-ONLY (owner's decision, 2026-11-22). A restaurant is
  * published by an admin in the console, after a review the owner asks for with
- * Send for review -- otherwise the admin Reject this flow exists to support
+ * Ask FEASTY to publish -- otherwise the admin Reject this flow exists to support
  * would be meaningless, since the owner could simply publish themselves the
  * moment they were sent back.
  *

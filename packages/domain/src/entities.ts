@@ -179,7 +179,7 @@ export interface RestaurantDocument extends DocumentData {
   /**
    * Set while an admin has sent this unpublished restaurant back to its owner
    * for changes (packages/domain/src/publishRejection.ts). Partner and admin
-   * restaurant reads only; null once the owner taps Send for review or the
+   * restaurant reads only; null once the owner asks FEASTY to publish or the
    * restaurant is published.
    */
   publishRejection?: { reason: string; rejectedAt: string } | null;

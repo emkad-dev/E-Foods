@@ -308,7 +308,7 @@ export default function ApprovalsPage() {
     const openReason = restaurant.publishRejection?.reason ?? '';
     const answer = readSendBackReason(
       window.prompt(
-        `Send ${restaurant.name} back to the owner?\n\nWhat must they fix before it can be published? They get this by push and email, then tap Send for review in the Partner app.`,
+        `Send ${restaurant.name} back to the owner?\n\nWhat must they fix before it can be published? They get this by push and email, then tap Ask FEASTY to publish in the Partner app.`,
         // Changing the reason starts from the one the owner is looking at, so
         // an edit is an edit rather than a retype from memory.
         openReason
@@ -572,7 +572,7 @@ export default function ApprovalsPage() {
             {/* Collapsed by default: these are waiting on the owner, so they are
                 not work for this screen -- but they must not vanish either. A
                 restaurant comes back up into the list above when its owner taps
-                Send for review. Publish stays available as an override. */}
+                Ask FEASTY to publish. Publish stays available as an override. */}
             {sentBackRestaurants.length > 0 ? (
               <details className="sent-back">
                 <summary className="sent-back-summary">
@@ -588,7 +588,7 @@ export default function ApprovalsPage() {
                         <div className="list-row-sub">Reason: {restaurant.publishRejection?.reason}</div>
                         <div className="list-row-sub">
                           Sent back {formatDateTime(restaurant.publishRejection?.rejectedAt ?? null)}. Waiting for
-                          the owner to send it for review.
+                          the owner to fix it and ask again.
                         </div>
                         {publishBlocked ? <div className="list-row-sub">{publishBlocked}</div> : null}
                         <RowActionError id={restaurant.id} error={actionError} />

@@ -338,7 +338,7 @@ Deno.test('partner save: a partner cannot publish their own store, with or witho
     expectEqual((thrown as { status?: number })?.status, 403, `${label}: status`);
     expectEqual(
       (thrown as { message?: string })?.message,
-      'Only FEASTY can put your store in front of customers. Finish your setup, then tap Send for review.',
+      'Only FEASTY can put your store in front of customers. Finish your setup, then tap Ask FEASTY to publish.',
       `${label}: the owner is told who publishes`
     );
     expectEqual(state.upserts.length, 0, `${label}: nothing written`);
