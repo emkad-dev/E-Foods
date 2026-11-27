@@ -253,10 +253,10 @@ export default function PartnerStoreScreen() {
             </View>
           )}
           {/* Says in the body what the pill can no longer always say, so the
-              two never carry different stories about the same store. */}
+              two never carry different stories about the same store. No
+              directions to another screen: the Ask FEASTY to publish action is
+              on THIS one, in the panel above. */}
           {restaurant && !visible ? (
-            {/* No directions to another screen: the Ask FEASTY to publish
-                action is on THIS one, in the panel above. */}
             <Text style={styles.helperNote}>Customers cannot see this store at all while it is hidden.</Text>
           ) : null}
           {restaurant && visible && !paused && tradingState === 'closed' ? (
