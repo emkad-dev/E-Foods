@@ -68,6 +68,8 @@ const OPEN_REJECTION = {
 type Filter = { column: string; kind: 'eq' | 'in' | 'notNull'; value?: unknown };
 
 type World = {
+  /** Every payload upserted onto RestaurantApproval, to assert what was not sent. */
+  approvalUpserts: Row[];
   /** Makes every RestaurantApproval WRITE fail, the way a dropped connection would. */
   approvalWriteFails: boolean;
   /** Writes (not reads) aimed at RestaurantApproval, so a no-op can prove it wrote nothing. */
@@ -131,6 +133,9 @@ const queryFor = (world: World, table: string) => {
     }
     if (op === 'upsert') {
       const next = payload as Row;
+      if (table === 'RestaurantApproval') {
+        world.approvalUpserts.push({ ...next });
+      }
       const existing = rows().find((row) => row.restaurantId === next.restaurantId);
       if (existing) {
         Object.assign(existing, next);
@@ -210,6 +215,7 @@ const installWorld = (input: {
   missingRejectionColumns?: boolean;
 }) => {
   const world: World = {
+    approvalUpserts: [],
     approvalWriteFails: input.approvalWriteFails ?? false,
     approvalWrites: 0,
     audit: [],
@@ -477,18 +483,44 @@ Deno.test('ask to publish: a hidden store that was never sent back can still ask
   }
 });
 
-Deno.test('ask to publish: a store with no approval row does NOT get a pending one', async () => {
-  // The bug this exists to stop: a 'pending' row created by the owner pressing
-  // a button made the store unorderable for good once it was published,
-  // because order placement refuses any row that is not approved.
+Deno.test('ask to publish: a store with no approval row is stamped without the ask claiming a status', async () => {
+  // The bug this exists to stop: a row created by the owner pressing a button
+  // used to carry status 'pending', which made the store unorderable for good
+  // once it was published, because order placement refuses any row that is not
+  // approved. The row is fine; writing a status from here is not.
   const world = installWorld({ approval: null });
   try {
     const response = await resubmit({ restaurantId: 'rest-1' });
-    expectEqual(response.status, 200, 'the ask still succeeds');
-    expectEqual(world.tables.RestaurantApproval.length, 0, 'no approval row was created');
-    expectEqual(world.audit.length, 1, 'the ask is recorded in the audit log instead');
+    expectEqual(response.status, 200, 'the ask succeeds');
+    const requestedAt = (await response.json()).data.resubmittedAt;
+    expectEqual(world.tables.RestaurantApproval.length, 1, 'a row carries the stamp');
+    expectEqual(approvalRow(world).publishResubmittedAt, requestedAt, 'stamped');
+    // The upsert sent no status at all; 'pending' here is the fake table's
+    // default, standing in for the real column default.
+    expectEqual('status' in (world.approvalUpserts[0] ?? {}), false, 'the ask wrote no status');
+    expectEqual(world.audit.length, 1, 'audited');
     expectEqual(world.audit[0].action, 'restaurant_publish_requested', 'audit action');
-    expectEqual(world.broadcasts.length, 1, 'clients still refresh');
+    expectEqual(world.broadcasts.length, 1, 'clients refresh');
+  } finally {
+    restoreFetch();
+  }
+});
+
+Deno.test('ask to publish: the waiting state survives a reload for a brand-new store', async () => {
+  const world = installWorld({ approval: null });
+  try {
+    const requestedAt = (await (await resubmit({ restaurantId: 'rest-1' })).json()).data.resubmittedAt;
+
+    // What the partner app reads on its next load: waiting for FEASTY, with
+    // the time it was sent, rather than the Ask button again.
+    const state = (await loadPublishReviewStates(['rest-1'])).get('rest-1');
+    expectEqual(state?.requestedAt, requestedAt, 'the request is readable after a reload');
+    expectEqual(state?.rejection, null, 'nothing sent back');
+
+    // And a second tap is still the no-op it was.
+    const second = await resubmit({ restaurantId: 'rest-1' });
+    expectEqual((await second.json()).data.alreadyPending, true, 'idempotent');
+    expectEqual(world.audit.length, 1, 'not audited twice');
   } finally {
     restoreFetch();
   }
@@ -727,7 +759,10 @@ Deno.test('end to end: a partner-created store asks, an admin publishes, and a c
   const world = installWorld({ approval: null, restaurant: { ownerId: 'owner-uid', isPublished: false } });
   try {
     expectEqual((await resubmit({ restaurantId: 'rest-1' })).status, 200, 'the owner asks');
-    expectEqual(world.tables.RestaurantApproval.length, 0, 'still no approval row');
+    // The ask stamps a row but writes no status, so nothing yet says this
+    // store is approved -- and nothing says it is not.
+    expectEqual(world.approvalUpserts.length, 1, 'the ask wrote once');
+    expectEqual('status' in world.approvalUpserts[0], false, 'and wrote no status');
 
     const published = await publishHandler({
       context: ADMIN_CONTEXT,
@@ -739,7 +774,7 @@ Deno.test('end to end: a partner-created store asks, an admin publishes, and a c
 
     // Publishing IS the approval: the row now exists and says so, with this
     // admin recorded against it.
-    expectEqual(world.tables.RestaurantApproval.length, 1, 'an approval row was created by publishing');
+    expectEqual(world.tables.RestaurantApproval.length, 1, 'one approval row');
     const approval = approvalRow(world);
     expectEqual(approval.status, 'approved', 'approved');
     expectEqual(approval.approvedByUid, 'admin-uid', 'recorded against the admin who published');

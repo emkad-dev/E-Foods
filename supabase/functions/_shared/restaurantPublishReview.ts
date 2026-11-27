@@ -502,26 +502,26 @@ export const partnerResubmitRestaurantForReview: Handler = async ({ context, dat
     updatedAt: resubmittedAt,
   };
 
-  // THE ASK NEVER CREATES AN APPROVAL ROW. It used to insert one with status
+  // THE ASK WRITES NO `status`, EVER. It used to insert a row with status
   // 'pending' for a partner-created store, and order placement refuses any row
   // that is not approved -- so a store that asked and was then published 412'd
-  // every checkout, permanently, because of a button the owner pressed. The
-  // stamp is a convenience (it is what shows "Waiting for FEASTY to review"
-  // after a reload); the store being unpublished is what actually puts it in
-  // front of an admin, and the audit entry below is the durable record that the
-  // owner asked. So when there is no row, the ask is simply recorded and
-  // answered -- nothing is written that could speak about approval.
-  if (approval) {
-    const { error: updateError } = await serviceClient
-      .from('RestaurantApproval')
-      .update(stamp)
-      .eq('restaurantId', restaurantId);
-    if (updateError) {
-      if (isMissingColumnError(updateError)) {
-        fail(503, MIGRATION_PENDING_MESSAGE);
-      }
-      throw new Error(updateError.message);
+  // every checkout, permanently, because of a button the owner pressed.
+  //
+  // The row itself is fine to create, and has to be: the stamp is what shows
+  // "Waiting for FEASTY to review" after a reload, and the owner this button
+  // exists for -- a brand-new partner whose store FEASTY has never published --
+  // is exactly the one with no row to stamp. So this upserts, like reject does,
+  // and leaves `status` entirely alone: an existing row keeps the one it has, a
+  // new row takes the table's own default, and publishing lifts it to approved
+  // either way (approveAndClearPublishReview).
+  const { error: stampError } = await serviceClient
+    .from('RestaurantApproval')
+    .upsert({ restaurantId, ...stamp }, { onConflict: 'restaurantId' });
+  if (stampError) {
+    if (isMissingColumnError(stampError)) {
+      fail(503, MIGRATION_PENDING_MESSAGE);
     }
+    throw new Error(stampError.message);
   }
 
   await createAuditEntry(context.uid, 'restaurant_publish_requested', 'restaurant', restaurantId, {
