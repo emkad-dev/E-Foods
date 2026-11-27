@@ -99,11 +99,12 @@ export const isUnrenderableLiveStatus = (status: string | null | undefined) =>
  * is well past that, so the tile that exists to show a partner their money
  * could not show it.
  *
- * Kobo still appear when there are kobo. Order totals carry the platform markup
- * (base x 1.2 + 100), which lands on a fraction whenever the base price is not
- * a multiple of 5, and quietly rounding what a customer paid would make the
- * order screen disagree with the payout. `whole` is for the KPI tiles, which
- * are summaries and have to fit.
+ * Kobo still appear when there are kobo. Customer-facing prices are whole tens
+ * since 2026-11-23, but a restaurant's OWN price is whatever it typed (₦333.40
+ * for a drink today), and earnings are settled on that, so a payout figure can
+ * land on a fraction. Quietly rounding it would make the order screen disagree
+ * with the payout. `whole` is for the KPI tiles, which are summaries and have
+ * to fit.
  *
  * Grouped by hand rather than with Intl.NumberFormat: the output has to be the
  * same on every phone, and under Hermes that depends on the locale data a given

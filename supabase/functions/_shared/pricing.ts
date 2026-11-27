@@ -13,6 +13,12 @@ export interface PricingConfig {
   markupRate: number;
   markupFlat: number;
   partnerServiceRate: number;
+  /**
+   * Menu category ids that carry the percentage markup but NOT the flat fee,
+   * lower-cased. The ids are the closed set normalizePartnerMenuInput writes
+   * (rice, swallow, soups, proteins, snacks, drinks).
+   */
+  flatExemptCategories: readonly string[];
 }
 
 export const DEFAULT_PRICING_CONFIG: PricingConfig = {
@@ -21,6 +27,11 @@ export const DEFAULT_PRICING_CONFIG: PricingConfig = {
   // 0 by decision: the restaurant keeps 100% of its own prices. The rate stays
   // in the math so a partner charge can be enabled from the DB row later.
   partnerServiceRate: 0,
+  // Drinks only, by decision 2026-11-27. A drink is the one thing on a menu
+  // whose shelf price every customer already knows, so the flat fee lands as
+  // an obvious mark-up on it: ₦100 on a ₦333 Coke read as 50%, against 24% on
+  // a main. The percentage markup still applies, so a drink earns ~20%.
+  flatExemptCategories: ['drinks'],
 };
 
 export const PRICING_CURRENCY = 'NGN';
@@ -61,12 +72,21 @@ export const parsePricingConfig = (raw: unknown): PricingConfig => {
   const markupFlat = parseNumber(record.markupFlat, Number.NaN);
   const partnerServiceRate = parseNumber(record.partnerServiceRate, Number.NaN);
 
+  // Absent or malformed leaves the shipped default in place, so the live
+  // PlatformSettings row (written before this field existed) needs no edit to
+  // get the intended behaviour. Only a real array of strings overrides it --
+  // a bare string would otherwise spread into characters and exempt nothing.
+  const rawExempt = record.flatExemptCategories;
+  const flatExemptCategories = Array.isArray(rawExempt) && rawExempt.every((entry) => typeof entry === 'string')
+    ? (rawExempt as string[]).map((entry) => entry.trim().toLowerCase()).filter(Boolean)
+    : DEFAULT_PRICING_CONFIG.flatExemptCategories;
+
   const valid =
     Number.isFinite(markupRate) && markupRate >= 0 && markupRate <= 1 &&
     Number.isFinite(markupFlat) && markupFlat >= 0 && markupFlat <= 10000 &&
     Number.isFinite(partnerServiceRate) && partnerServiceRate >= 0 && partnerServiceRate <= 0.5;
 
-  return valid ? { markupRate, markupFlat, partnerServiceRate } : DEFAULT_PRICING_CONFIG;
+  return valid ? { markupRate, markupFlat, partnerServiceRate, flatExemptCategories } : DEFAULT_PRICING_CONFIG;
 };
 
 /**
@@ -80,12 +100,23 @@ export const parsePricingConfig = (raw: unknown): PricingConfig => {
  */
 export const DISPLAY_PRICE_STEP = 10;
 
-export const toDisplayPrice = (basePrice: number, config: PricingConfig) => {
+/**
+ * `categoryId` is the item's menu category (see PricingConfig.flatExemptCategories).
+ * It is OPTIONAL and omitting it keeps the flat fee: a call site that forgets
+ * to pass it overcharges nobody and under-earns nothing, which is the safe
+ * direction for a money path. Both real call sites — public-catalog (what the
+ * customer is shown) and order placement (what the customer is charged) — pass
+ * it, and they must agree or a customer sees one price and pays another.
+ */
+export const toDisplayPrice = (basePrice: number, config: PricingConfig, categoryId?: string | null) => {
   if (!Number.isFinite(basePrice) || basePrice <= 0) {
     return 0;
   }
 
-  const raw = roundCurrency(basePrice * (1 + config.markupRate) + config.markupFlat);
+  const category = typeof categoryId === 'string' ? categoryId.trim().toLowerCase() : '';
+  const flat = category && config.flatExemptCategories.includes(category) ? 0 : config.markupFlat;
+
+  const raw = roundCurrency(basePrice * (1 + config.markupRate) + flat);
   return Math.round(raw / DISPLAY_PRICE_STEP) * DISPLAY_PRICE_STEP;
 };
 

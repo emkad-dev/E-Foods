@@ -184,7 +184,13 @@ const withDisplayMenuPrices = (menu: unknown[], config: PricingConfig) =>
           return item;
         }
 
-        return { ...itemRecord, price: toDisplayPrice(itemRecord.price, config) };
+        // categoryId drives the flat-fee exemption (drinks). It must match
+        // what order placement passes, or the shown price and the charged
+        // price diverge; buildOrderItems reads the same field.
+        return {
+          ...itemRecord,
+          price: toDisplayPrice(itemRecord.price, config, typeof itemRecord.categoryId === 'string' ? itemRecord.categoryId : null),
+        };
       }),
     };
   });

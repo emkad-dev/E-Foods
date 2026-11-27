@@ -60,6 +60,46 @@ Deno.test('rounding never eats the platform markup or touches what the restauran
   expectEqual(pricing.restaurantPayable, 2833, 'restaurant keeps its own price');
 });
 
+Deno.test('drinks carry the percentage markup but not the flat fee', () => {
+  // A drink is the one item whose shelf price every customer knows, so the
+  // ₦100 flat fee is not charged on it. Live menu, 2026-11-27.
+  expectEqual(toDisplayPrice(333.4, DEFAULT_PRICING_CONFIG, 'drinks'), 400, '60cl Coke: 333.4*1.2 = 400.08 → 400');
+  expectEqual(toDisplayPrice(700, DEFAULT_PRICING_CONFIG, 'drinks'), 840, 'Diet Cola: 700*1.2 = 840');
+  // Everything else is unchanged.
+  expectEqual(toDisplayPrice(333.4, DEFAULT_PRICING_CONFIG, 'snacks'), 500, 'snacks keep the flat fee');
+  expectEqual(toDisplayPrice(166, DEFAULT_PRICING_CONFIG, 'swallow'), 300, 'swallow keeps the flat fee');
+  expectEqual(toDisplayPrice(2833, DEFAULT_PRICING_CONFIG, 'proteins'), 3500, 'proteins keep the flat fee');
+});
+
+Deno.test('an unknown or missing category keeps the flat fee', () => {
+  // The safe direction: a caller that forgets to pass the category must not
+  // silently drop platform revenue.
+  expectEqual(toDisplayPrice(333.4, DEFAULT_PRICING_CONFIG), 500, 'no category');
+  expectEqual(toDisplayPrice(333.4, DEFAULT_PRICING_CONFIG, undefined), 500, 'undefined category');
+  expectEqual(toDisplayPrice(333.4, DEFAULT_PRICING_CONFIG, 'DRINKS'), 400, 'case-insensitive');
+  expectEqual(toDisplayPrice(333.4, DEFAULT_PRICING_CONFIG, ' drinks '), 400, 'padded');
+  expectEqual(toDisplayPrice(333.4, DEFAULT_PRICING_CONFIG, 'beverages'), 500, 'not an exempt category');
+});
+
+Deno.test('the exempt list is configurable from PlatformSettings', () => {
+  const noExemptions = parsePricingConfig({ markupRate: 0.2, markupFlat: 100, partnerServiceRate: 0, flatExemptCategories: [] });
+  expectEqual(noExemptions.flatExemptCategories.length, 0, 'empty list parses');
+  expectEqual(toDisplayPrice(333.4, noExemptions, 'drinks'), 500, 'drinks pay the flat fee again');
+
+  const twoExempt = parsePricingConfig({ markupRate: 0.2, markupFlat: 100, partnerServiceRate: 0, flatExemptCategories: ['drinks', 'Snacks'] });
+  expectEqual(toDisplayPrice(333.4, twoExempt, 'snacks'), 400, 'configured category is exempt, case-insensitively');
+
+  // An absent key keeps the shipped default, so the live row needs no edit.
+  const absent = parsePricingConfig({ markupRate: 0.2, markupFlat: 100, partnerServiceRate: 0 });
+  expectEqual(toDisplayPrice(333.4, absent, 'drinks'), 400, 'absent key defaults to exempting drinks');
+
+  // A malformed value must not silently un-exempt or crash.
+  for (const bad of ['drinks', 42, { drinks: true }, [1, 2], null]) {
+    const parsed = parsePricingConfig({ markupRate: 0.2, markupFlat: 100, partnerServiceRate: 0, flatExemptCategories: bad });
+    expectEqual(toDisplayPrice(333.4, parsed, 'drinks'), 400, `malformed ${JSON.stringify(bad)} falls back to the default`);
+  }
+});
+
 Deno.test('toDisplayPrice returns 0 for free or invalid base prices', () => {
   expectEqual(toDisplayPrice(0, DEFAULT_PRICING_CONFIG), 0, 'zero base');
   expectEqual(toDisplayPrice(-50, DEFAULT_PRICING_CONFIG), 0, 'negative base');
@@ -149,7 +189,7 @@ Deno.test('calculateOrderPricing matches the spec worked example (2 × ₦5,000 
 
 Deno.test('calculateOrderPricing honors a nonzero partnerServiceRate (future flexibility)', () => {
   const pricing = calculateOrderPricing({
-    config: { markupRate: 0.2, markupFlat: 100, partnerServiceRate: 0.03 },
+    config: { ...DEFAULT_PRICING_CONFIG, partnerServiceRate: 0.03 },
     deliveryFee: 0,
     items: [{ basePrice: 5000, price: 6100, quantity: 2 }],
     tip: 0,

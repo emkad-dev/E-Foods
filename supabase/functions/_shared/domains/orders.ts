@@ -226,6 +226,9 @@ const flattenRestaurantMenu = (restaurant: RestaurantRecordRow) => {
           // needs the real unavailableUntil value alongside it, not a derived boolean.
           isAvailable: itemRecord.isAvailable,
           modifierGroups: Array.isArray(itemRecord.modifierGroups) ? itemRecord.modifierGroups : [],
+          // Carried so the charged price can apply the same flat-fee
+          // exemption the catalogue applied when it showed the price.
+          categoryId: typeof itemRecord.categoryId === 'string' ? itemRecord.categoryId : null,
           name: sanitizeText(itemRecord.name),
           price: parseNumber(itemRecord.price, Number.NaN),
           unavailableUntil: itemRecord.unavailableUntil,
@@ -291,7 +294,7 @@ const buildOrderItems = (
       name: menuItem.name,
       // Customer-facing price with the platform markup embedded, re-derived
       // server-side from the authoritative menu price (never client input).
-      price: toDisplayPrice(basePrice, pricingConfig),
+      price: toDisplayPrice(basePrice, pricingConfig, menuItem.categoryId),
       optionDelta: modifierResolution.optionDelta,
       quantity,
       restaurantId,

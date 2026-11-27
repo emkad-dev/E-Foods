@@ -306,3 +306,26 @@ Deno.test('cursor pagination: a page size larger than the data set returns every
   assertEquals(page.items.length, 5);
   assertEquals(page.nextCursor, null);
 });
+
+Deno.test('the catalogue exempts drinks from the flat fee and nothing else', () => {
+  const detail = toRestaurantDetail(
+    baseRow({
+      menu: [
+        { category: 'Drinks', items: [{ id: 'd1', name: '60cl Coke', price: 333.4, categoryId: 'drinks', isAvailable: true }] },
+        { category: 'Swallow', items: [{ id: 's1', name: 'Amala', price: 166, categoryId: 'swallow', isAvailable: true }] },
+        // No categoryId at all: must keep the flat fee rather than lose revenue.
+        { category: 'Rice', items: [{ id: 'r1', name: 'Jollof', price: 2000, isAvailable: true }] },
+      ],
+    }),
+    DEFAULT_PRICING_CONFIG
+  );
+
+  const priceOf = (id: string) =>
+    (detail.menu as { items: { id: string; price: number }[] }[])
+      .flatMap((category) => category.items)
+      .find((item) => item.id === id)?.price;
+
+  assertEquals(priceOf('d1'), 400, 'drink: 333.4*1.2 = 400, no flat fee');
+  assertEquals(priceOf('s1'), 300, 'swallow keeps the flat fee');
+  assertEquals(priceOf('r1'), 2500, 'missing categoryId keeps the flat fee');
+});
