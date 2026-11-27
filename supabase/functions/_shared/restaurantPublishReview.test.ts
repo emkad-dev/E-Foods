@@ -68,6 +68,11 @@ const OPEN_REJECTION = {
 type Filter = { column: string; kind: 'eq' | 'in' | 'notNull'; value?: unknown };
 
 type World = {
+  /**
+   * How many of the next RestaurantApproval WRITES answer PGRST204 while the
+   * READS keep working: PostgREST's schema cache lagging the database.
+   */
+  approvalSchemaCacheMisses: number;
   /** Every payload upserted onto RestaurantApproval, to assert what was not sent. */
   approvalUpserts: Row[];
   /** Makes every RestaurantApproval WRITE fail, the way a dropped connection would. */
@@ -120,6 +125,10 @@ const queryFor = (world: World, table: string) => {
     }
     if (op !== 'select' && table === 'RestaurantApproval') {
       world.approvalWrites += 1;
+      if (world.approvalSchemaCacheMisses > 0) {
+        world.approvalSchemaCacheMisses -= 1;
+        return { data: null, error: { code: 'PGRST204', message: 'column not in schema cache' } };
+      }
       if (world.approvalWriteFails) {
         // Not a missing column: a write that genuinely failed, which the
         // handler must not paper over.
@@ -211,10 +220,12 @@ const originalFetch = globalThis.fetch;
 const installWorld = (input: {
   restaurant?: Row | null;
   approval?: Row | null;
+  approvalSchemaCacheMisses?: number;
   approvalWriteFails?: boolean;
   missingRejectionColumns?: boolean;
 }) => {
   const world: World = {
+    approvalSchemaCacheMisses: input.approvalSchemaCacheMisses ?? 0,
     approvalUpserts: [],
     approvalWriteFails: input.approvalWriteFails ?? false,
     approvalWrites: 0,
@@ -880,6 +891,31 @@ Deno.test('unpublish: an approval write failure cannot affect it, because none i
     expectEqual(response.status, 200, 'status');
     expectEqual(world.tables.RestaurantRecord[0].isPublished, false, 'hidden');
     expectEqual(world.approvalWrites, 0, 'unpublishing touches no approval row');
+  } finally {
+    restoreFetch();
+  }
+});
+
+Deno.test('publish: a write refused by a stale schema cache still clears the sent-back reason', async () => {
+  // Reads see the columns, the first write does not: PostgREST's schema cache
+  // lagging the database. The approval has to land either way, and dropping
+  // the stamp-clearing left the old reason to resurface the next time the
+  // store was unpublished.
+  const world = installWorld({ approval: { status: 'pending', ...OPEN_REJECTION }, approvalSchemaCacheMisses: 1 });
+  try {
+    const response = await publishHandler({
+      context: ADMIN_CONTEXT,
+      data: { restaurantId: 'rest-1', isPublished: true },
+      request: new Request('https://x.test'),
+    });
+
+    expectEqual(response.status, 200, 'published anyway');
+    const approval = approvalRow(world);
+    expectEqual(approval.status, 'approved', 'the approval landed');
+    expectEqual(approval.publishRejectionReason, null, 'the reason was cleared by the follow-up write');
+    expectEqual(approval.publishRejectedAt, null, 'and its timestamp');
+    expectEqual(isRestaurantApprovedForOrders(approval), true, 'orderable');
+    expectEqual((await loadPublishReviewStates(['rest-1'])).size, 0, 'nothing left to resurface');
   } finally {
     restoreFetch();
   }

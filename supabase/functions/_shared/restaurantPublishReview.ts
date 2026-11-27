@@ -251,18 +251,46 @@ export const approveAndClearPublishReview = async (
     );
 
   const written = await write(!reviewColumnsMissing);
-  if (written.error) {
-    if (!isMissingColumnError(written.error) || !needsApproval) {
-      if (isMissingColumnError(written.error)) {
-        return false;
-      }
-      throw new Error(written.error.message);
+  if (!written.error) {
+    return hadRejection;
+  }
+  if (!isMissingColumnError(written.error)) {
+    throw new Error(written.error.message);
+  }
+
+  // PostgREST does not know the review columns (its schema cache can lag the
+  // database that the read above just answered from). The approval is the half
+  // that cannot wait, so it goes in without them.
+  const retried = await write(false);
+  if (retried.error) {
+    throw new Error(retried.error.message);
+  }
+
+  if (reviewColumnsMissing) {
+    // The columns really are absent: there is nothing to clear.
+    return false;
+  }
+
+  // The read saw those columns, so the row may be carrying a rejection reason
+  // that this publish has just answered. Dropping the clear left it there to
+  // resurface the next time the store was unpublished -- the owner would be
+  // shown, as current, a reason FEASTY had already acted on. Still
+  // best-effort: a store being live matters more than a stale note, so a
+  // second refusal is logged rather than thrown.
+  const cleared = await serviceClient
+    .from('RestaurantApproval')
+    .update({ ...clearedStamps, updatedAt: at })
+    .eq('restaurantId', restaurantId);
+
+  if (cleared.error) {
+    if (!isMissingColumnError(cleared.error)) {
+      throw new Error(cleared.error.message);
     }
-    // The approval matters more than the stamps there is nothing to clear in.
-    const retried = await write(false);
-    if (retried.error) {
-      throw new Error(retried.error.message);
-    }
+    logEdgeEvent('warn', 'published, but the publish-review stamps could not be cleared', {
+      error: cleared.error.message ?? 'column not in schema cache',
+      note: 'a sent-back reason may resurface if this store is unpublished later',
+      restaurantId,
+    });
     return false;
   }
 
