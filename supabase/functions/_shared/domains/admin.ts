@@ -2046,6 +2046,21 @@ const adminSetRestaurantPublished: Handler = async ({ context, data }) => {
     );
   }
 
+  // APPROVE BEFORE PUBLISHING, not after.
+  //
+  // Publishing IS the approval: this records the decision on the approval row
+  // (creating it if the partner made the store themselves) and answers
+  // anything outstanding, so a published store can never be one order
+  // placement then refuses. Done second, a throw here left the store visible
+  // with a non-approved row -- the exact state that 412s every checkout --
+  // and with no audit entry or broadcast to say it had happened. Done first, a
+  // throw leaves the store approved and still hidden, which costs nobody a
+  // sale and is what the admin's next click fixes. The restaurant is known to
+  // exist by now: the pre-publish read above already 404'd otherwise.
+  const clearedPublishRejection = isPublished
+    ? await approveAndClearPublishReview(restaurantId, context.uid, updatedAt)
+    : false;
+
   const { data: updatedRestaurant, error } = await serviceClient
     .from('RestaurantRecord')
     .update({ isPublished, updatedAt })
@@ -2059,14 +2074,6 @@ const adminSetRestaurantPublished: Handler = async ({ context, data }) => {
   if (!updatedRestaurant) {
     fail(404, 'The selected restaurant could not be found.');
   }
-
-  // Publishing IS the approval: it records this admin's decision on the
-  // approval row (creating it if the partner made the store themselves) and
-  // answers anything outstanding, so a published store can never be one that
-  // order placement then refuses. See approveAndClearPublishReview.
-  const clearedPublishRejection = isPublished
-    ? await approveAndClearPublishReview(restaurantId, context.uid, updatedAt)
-    : false;
 
   await createAuditEntry(
     context.uid,

@@ -68,6 +68,8 @@ const OPEN_REJECTION = {
 type Filter = { column: string; kind: 'eq' | 'in' | 'notNull'; value?: unknown };
 
 type World = {
+  /** Makes every RestaurantApproval WRITE fail, the way a dropped connection would. */
+  approvalWriteFails: boolean;
   /** Writes (not reads) aimed at RestaurantApproval, so a no-op can prove it wrote nothing. */
   approvalWrites: number;
   audit: Row[];
@@ -116,6 +118,11 @@ const queryFor = (world: World, table: string) => {
     }
     if (op !== 'select' && table === 'RestaurantApproval') {
       world.approvalWrites += 1;
+      if (world.approvalWriteFails) {
+        // Not a missing column: a write that genuinely failed, which the
+        // handler must not paper over.
+        return { data: null, error: { code: 'XX000', message: 'approval write failed' } };
+      }
     }
     if (op === 'insert') {
       if (table === 'AdminAuditLog') world.audit.push(payload as Row);
@@ -196,8 +203,14 @@ const queryFor = (world: World, table: string) => {
 
 const originalFetch = globalThis.fetch;
 
-const installWorld = (input: { restaurant?: Row | null; approval?: Row | null; missingRejectionColumns?: boolean }) => {
+const installWorld = (input: {
+  restaurant?: Row | null;
+  approval?: Row | null;
+  approvalWriteFails?: boolean;
+  missingRejectionColumns?: boolean;
+}) => {
   const world: World = {
+    approvalWriteFails: input.approvalWriteFails ?? false,
     approvalWrites: 0,
     audit: [],
     broadcasts: [],
@@ -789,6 +802,49 @@ Deno.test('publish: before the migration, publishing still approves the store', 
     expectEqual(response.status, 200, 'status');
     expectEqual(approvalRow(world).status, 'approved', 'approved without the review columns');
     expectEqual(isRestaurantApprovedForOrders(approvalRow(world)), true, 'orderable');
+  } finally {
+    restoreFetch();
+  }
+});
+
+Deno.test('publish: an approval write that fails leaves the store unpublished, not visible-but-unorderable', async () => {
+  const world = installWorld({ approval: { status: 'pending' }, approvalWriteFails: true });
+  try {
+    let thrown: unknown = null;
+    try {
+      await publishHandler({
+        context: ADMIN_CONTEXT,
+        data: { restaurantId: 'rest-1', isPublished: true },
+        request: new Request('https://x.test'),
+      });
+    } catch (error) {
+      thrown = error;
+    }
+
+    expectEqual(thrown instanceof Error, true, 'the failure is reported, not swallowed');
+    // The half state this ordering exists to prevent: published with a row
+    // that order placement refuses.
+    expectEqual(world.tables.RestaurantRecord[0].isPublished, false, 'the store was NOT published');
+    expectEqual(approvalRow(world).status, 'pending', 'the approval row is unchanged');
+    expectEqual(world.audit.length, 0, 'nothing audited');
+    expectEqual(world.broadcasts.length, 0, 'nothing broadcast');
+  } finally {
+    restoreFetch();
+  }
+});
+
+Deno.test('unpublish: an approval write failure cannot affect it, because none is made', async () => {
+  const world = installWorld({ restaurant: { isPublished: true }, approvalWriteFails: true });
+  try {
+    const response = await publishHandler({
+      context: ADMIN_CONTEXT,
+      data: { restaurantId: 'rest-1', isPublished: false },
+      request: new Request('https://x.test'),
+    });
+
+    expectEqual(response.status, 200, 'status');
+    expectEqual(world.tables.RestaurantRecord[0].isPublished, false, 'hidden');
+    expectEqual(world.approvalWrites, 0, 'unpublishing touches no approval row');
   } finally {
     restoreFetch();
   }
