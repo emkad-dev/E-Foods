@@ -111,7 +111,9 @@ export default function PublishReviewPanel({ restaurant, isOwner, mode = 'notice
       setAskedAt(result.resubmittedAt);
       await onChanged?.();
     } catch (nextError) {
-      setError(toUserMessage(nextError, 'Could not send your store for review. Try again.'));
+      // Names the action the way its own button does, so a failure reads as
+      // that tap not working rather than as some other thing going wrong.
+      setError(toUserMessage(nextError, 'Could not ask FEASTY to publish your store. Try again.'));
     } finally {
       setBusy(false);
     }
