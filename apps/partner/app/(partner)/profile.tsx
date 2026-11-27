@@ -255,10 +255,9 @@ export default function PartnerStoreScreen() {
           {/* Says in the body what the pill can no longer always say, so the
               two never carry different stories about the same store. */}
           {restaurant && !visible ? (
-            <Text style={styles.helperNote}>
-              Customers cannot see this store at all while it is hidden. Use Ask FEASTY to publish, under
-              Visibility in Store details.
-            </Text>
+            {/* No directions to another screen: the Ask FEASTY to publish
+                action is on THIS one, in the panel above. */}
+            <Text style={styles.helperNote}>Customers cannot see this store at all while it is hidden.</Text>
           ) : null}
           {restaurant && visible && !paused && tradingState === 'closed' ? (
             <Text style={styles.helperNote}>
