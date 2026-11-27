@@ -1,6 +1,7 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Redirect, Slot, Tabs, usePathname, useRouter } from 'expo-router';
 import { Platform, StyleSheet, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MIN_TAP_TARGET, radius } from '@feasty/design-system';
 import FEASTYWordmark from '../../src/components/PartnerWordmark';
 import LoadingSkeleton from '../../src/components/LoadingSkeleton';
@@ -204,6 +205,19 @@ function SidebarShell() {
   );
 }
 
+// Measured on the web build: react-navigation draws each tab item 49px tall
+// whatever the bar's height, boxes the icon at 28px, and pads the pressable
+// inside the item by 5px top and bottom, so the 32px icon pill overflowed and
+// the label was squeezed to 9px of its 16px line and cut off. The item height
+// and the icon box are therefore set explicitly: icon pill (32) + label gap (2)
+// + label line (16) + react-navigation's own inner padding; the bar is that
+// plus its own padding (plus the bottom safe area, added in the layout).
+const ICON_PILL = 32;
+const TAB_ITEM_INNER_PADDING = 5;
+const TAB_ITEM_HEIGHT = ICON_PILL + 2 + 16 + TAB_ITEM_INNER_PADDING * 2;
+const TAB_BAR_PADDING = 8;
+const TAB_BAR_CONTENT_HEIGHT = TAB_ITEM_HEIGHT + TAB_BAR_PADDING * 2;
+
 export default function PartnerStackLayout() {
   const { loading, user } = useAuth();
   usePushNotifications();
@@ -211,6 +225,13 @@ export default function PartnerStackLayout() {
   const { width } = useWindowDimensions();
   const isWide = Platform.OS === 'web' && width >= WIDE_BREAKPOINT;
   const isCompactMobile = Platform.OS !== 'web' && width < 390;
+  // The tab bar is sized from what it holds -- the 32px icon pill, a label
+  // line, a little padding -- plus the device's bottom safe area. It was a
+  // fixed 74px with 18px of bar padding and 9px of item padding, which left
+  // 47px for 32px of icon and the label, so the labels were cut off; a fixed
+  // height also ignores the home-indicator inset on phones that have one.
+  const insets = useSafeAreaInsets();
+  const tabBarHeight = TAB_BAR_CONTENT_HEIGHT + insets.bottom;
 
   if (loading) {
     return <LoadingSkeleton mode={getPartnerShellLoadingMode(pathname)} />;
@@ -272,20 +293,26 @@ export default function PartnerStackLayout() {
           tabBarActiveTintColor: partnerTheme.accentStrong,
           tabBarInactiveTintColor: partnerTheme.textMuted,
           tabBarItemStyle: {
-            paddingBottom: 4,
-            paddingTop: 5,
+            height: TAB_ITEM_HEIGHT,
+            paddingBottom: 0,
+            paddingTop: 0,
+          },
+          tabBarIconStyle: {
+            height: ICON_PILL,
+            width: ICON_PILL,
           },
           tabBarLabelStyle: {
             fontSize: isCompactMobile ? 10 : 12,
             fontWeight: '700',
-            paddingBottom: 1,
+            lineHeight: 16,
+            marginTop: 2,
           },
           tabBarStyle: {
             backgroundColor: partnerTheme.surface,
             borderTopColor: partnerTheme.border,
-            height: isCompactMobile ? 72 : 74,
-            paddingBottom: isCompactMobile ? 8 : 10,
-            paddingTop: 8,
+            height: tabBarHeight,
+            paddingBottom: TAB_BAR_PADDING + insets.bottom,
+            paddingTop: TAB_BAR_PADDING,
           },
         }}
       >
