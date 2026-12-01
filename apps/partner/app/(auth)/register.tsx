@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import FormScreen from '../../src/components/FormScreen';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BusyLabel, MIN_TAP_TARGET, radius } from '@feasty/design-system';
 import { PhoneInput } from '../../../../packages/auth/src/components/PhoneInput';
@@ -100,139 +101,140 @@ export default function PartnerRegisterScreen() {
   };
 
   return (
-    <KeyboardAvoidingView style={styles.screen} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView
-        contentContainerStyle={[styles.content, { paddingTop: insets.top + 28, paddingBottom: insets.bottom + 28 }]}
-        keyboardShouldPersistTaps="handled"
-      >
-        <View style={styles.hero}>
-          <Text style={styles.eyebrow}>FEASTY Partner</Text>
-          <Text style={styles.title}>Create your partner login</Text>
-          <Text style={styles.copy}>
-            We’ll set up your login first. After you verify your email, sign in to complete your restaurant details and open the partner dashboard.
-          </Text>
-        </View>
+    // The KeyboardAvoidingView that used to wrap this was `behavior={ios ?
+    // 'padding' : undefined}` — i.e. nothing at all on Android, the only
+    // platform we ship. FormScreen replaces it on both.
+    <FormScreen
+      style={styles.screen}
+      contentContainerStyle={[styles.content, { paddingTop: insets.top + 28, paddingBottom: insets.bottom + 28 }]}
+    >
+      <View style={styles.hero}>
+        <Text style={styles.eyebrow}>FEASTY Partner</Text>
+        <Text style={styles.title}>Create your partner login</Text>
+        <Text style={styles.copy}>
+          We’ll set up your login first. Confirm the code we email you and we’ll take you straight on to your restaurant details.
+        </Text>
+      </View>
 
-        <View style={styles.card}>
-          {formError ? (
-            <View style={styles.errorBlock}>
-              <Text accessibilityLiveRegion="assertive" role="alert" style={styles.errorText}>
-                {formError}
-              </Text>
-              {showAlreadyRegisteredRoutes ? (
-                // Both branches of the already-registered message get a route, because
-                // the client cannot tell which branch it is in: sign in if the account
-                // was confirmed, enter the code if the resent confirmation just landed.
-                // The address rides along so the code screen — which runs signed out —
-                // does not make the partner retype it.
-                // These two sit in their own row rather than inside the
-                // sentence above, so each can be a real box. As bare <Link>s
-                // they were Text, which react-native-web lays out inline --
-                // and CSS ignores min-height on an inline box. 14pt text with
-                // no lineHeight is RN's default line box: 20pt each.
-                <View style={styles.errorActions}>
-                  <Link
-                    href={redirectTo ? { pathname: '/login', params: { redirectTo } } : '/login'}
-                    asChild
-                  >
-                    <Pressable style={styles.errorActionPressable}>
-                      <Text style={styles.errorActionLink}>Sign in</Text>
-                    </Pressable>
-                  </Link>
-                  <Text style={styles.errorActionSeparator}>·</Text>
-                  <Link
-                    href={{
-                      pathname: '/(auth)/verify-email',
-                      params: { email: email.trim(), ...(redirectTo ? { redirectTo } : null) },
-                    }}
-                    asChild
-                  >
-                    <Pressable style={styles.errorActionPressable}>
-                      <Text style={styles.errorActionLink}>Enter your code</Text>
-                    </Pressable>
-                  </Link>
-                </View>
-              ) : null}
-            </View>
-          ) : null}
-
-          <TextInput
-            style={styles.input}
-            placeholder="Contact name"
-            placeholderTextColor={partnerTheme.textSoft}
-            value={contactName}
-            onChangeText={handleFieldChange(setContactName)}
-            editable={!loading}
-          />
-          <TextInput
-            style={styles.input}
-            placeholder="Email"
-            placeholderTextColor={partnerTheme.textSoft}
-            autoCapitalize="none"
-            keyboardType="email-address"
-            value={email}
-            onChangeText={handleFieldChange(setEmail)}
-            editable={!loading}
-          />
-          <AuthPasswordField
-            placeholder="Password"
-            value={password}
-            onChangeText={handleFieldChange(setPassword)}
-            editable={!loading}
-            showHint
-          />
-          <View style={styles.phoneField}>
-            <PhoneInput
-              theme={partnerTheme}
-              editable={!loading}
-              onChange={({ e164 }) => {
-                if (error) {
-                  clearError();
-                }
-                setPhoneE164(e164);
-              }}
-            />
-          </View>
-
-          <TouchableOpacity
-            style={[styles.policyRow, !acceptedPolicies ? styles.policyRowMuted : null]}
-            onPress={() => setAcceptedPolicies((current) => !current)}
-            activeOpacity={0.82}
-            disabled={loading}
-          >
-            <View style={[styles.checkbox, acceptedPolicies ? styles.checkboxActive : null]}>
-              {acceptedPolicies ? <View style={styles.checkboxDot} /> : null}
-            </View>
-            <Text style={styles.policyText}>
-              I agree to the{' '}
-              <Link href="/terms" style={styles.policyLink}>
-                Terms
-              </Link>{' '}
-              and{' '}
-              <Link href="/privacy" style={styles.policyLink}>
-                Privacy Policy
-              </Link>
-              .
+      <View style={styles.card}>
+        {formError ? (
+          <View style={styles.errorBlock}>
+            <Text accessibilityLiveRegion="assertive" role="alert" style={styles.errorText}>
+              {formError}
             </Text>
-          </TouchableOpacity>
+            {showAlreadyRegisteredRoutes ? (
+              // Both branches of the already-registered message get a route, because
+              // the client cannot tell which branch it is in: sign in if the account
+              // was confirmed, enter the code if the resent confirmation just landed.
+              // The address rides along so the code screen — which runs signed out —
+              // does not make the partner retype it.
+              // These two sit in their own row rather than inside the
+              // sentence above, so each can be a real box. As bare <Link>s
+              // they were Text, which react-native-web lays out inline --
+              // and CSS ignores min-height on an inline box. 14pt text with
+              // no lineHeight is RN's default line box: 20pt each.
+              <View style={styles.errorActions}>
+                <Link
+                  href={redirectTo ? { pathname: '/login', params: { redirectTo } } : '/login'}
+                  asChild
+                >
+                  <Pressable style={styles.errorActionPressable}>
+                    <Text style={styles.errorActionLink}>Sign in</Text>
+                  </Pressable>
+                </Link>
+                <Text style={styles.errorActionSeparator}>·</Text>
+                <Link
+                  href={{
+                    pathname: '/(auth)/verify-email',
+                    params: { email: email.trim(), ...(redirectTo ? { redirectTo } : null) },
+                  }}
+                  asChild
+                >
+                  <Pressable style={styles.errorActionPressable}>
+                    <Text style={styles.errorActionLink}>Enter your code</Text>
+                  </Pressable>
+                </Link>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
 
-          <TouchableOpacity style={[styles.button, !canSubmit ? styles.buttonDisabled : null]} onPress={handleRegister} disabled={loading || !canSubmit}>
-            <BusyLabel busy={loading} label="Create login" busyLabel="Creating login..." textStyle={styles.buttonText} />
-          </TouchableOpacity>
-
-          {/* `asChild` so the link is a real box rather than a run of inline
-              text. A bare <Link> renders as Text, which react-native-web gives
-              `display: inline`, and CSS ignores min-height on an inline box --
-              so the obvious fix does nothing. This was the 14pt default line
-              box: 20pt. */}
-          <Link href={redirectTo ? { pathname: '/login', params: { redirectTo } } : '/login'} asChild>
-            <Pressable style={styles.linkPressable}>
-              <Text style={styles.link}>Already have a login? Sign in</Text>
-            </Pressable>
-          </Link>
+        <TextInput
+          style={styles.input}
+          placeholder="Contact name"
+          placeholderTextColor={partnerTheme.textSoft}
+          value={contactName}
+          onChangeText={handleFieldChange(setContactName)}
+          editable={!loading}
+        />
+        <TextInput
+          style={styles.input}
+          placeholder="Email"
+          placeholderTextColor={partnerTheme.textSoft}
+          autoCapitalize="none"
+          keyboardType="email-address"
+          value={email}
+          onChangeText={handleFieldChange(setEmail)}
+          editable={!loading}
+        />
+        <AuthPasswordField
+          placeholder="Password"
+          value={password}
+          onChangeText={handleFieldChange(setPassword)}
+          editable={!loading}
+          showHint
+        />
+        <View style={styles.phoneField}>
+          <PhoneInput
+            theme={partnerTheme}
+            editable={!loading}
+            onChange={({ e164 }) => {
+              if (error) {
+                clearError();
+              }
+              setPhoneE164(e164);
+            }}
+          />
         </View>
-      </ScrollView>
-    </KeyboardAvoidingView>
+
+        <TouchableOpacity
+          style={[styles.policyRow, !acceptedPolicies ? styles.policyRowMuted : null]}
+          onPress={() => setAcceptedPolicies((current) => !current)}
+          activeOpacity={0.82}
+          disabled={loading}
+        >
+          <View style={[styles.checkbox, acceptedPolicies ? styles.checkboxActive : null]}>
+            {acceptedPolicies ? <View style={styles.checkboxDot} /> : null}
+          </View>
+          <Text style={styles.policyText}>
+            I agree to the{' '}
+            <Link href="/terms" style={styles.policyLink}>
+              Terms
+            </Link>{' '}
+            and{' '}
+            <Link href="/privacy" style={styles.policyLink}>
+              Privacy Policy
+            </Link>
+            .
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity style={[styles.button, !canSubmit ? styles.buttonDisabled : null]} onPress={handleRegister} disabled={loading || !canSubmit}>
+          <BusyLabel busy={loading} label="Create login" busyLabel="Creating login..." textStyle={styles.buttonText} />
+        </TouchableOpacity>
+
+        {/* `asChild` so the link is a real box rather than a run of inline
+            text. A bare <Link> renders as Text, which react-native-web gives
+            `display: inline`, and CSS ignores min-height on an inline box --
+            so the obvious fix does nothing. This was the 14pt default line
+            box: 20pt. */}
+        <Link href={redirectTo ? { pathname: '/login', params: { redirectTo } } : '/login'} asChild>
+          <Pressable style={styles.linkPressable}>
+            <Text style={styles.link}>Already have a login? Sign in</Text>
+          </Pressable>
+        </Link>
+      </View>
+    </FormScreen>
   );
 }
 

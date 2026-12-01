@@ -1,6 +1,7 @@
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, TouchableOpacity } from 'react-native';
+import FormScreen from '../../src/components/FormScreen';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MIN_TAP_TARGET, radius } from '@feasty/design-system';
 import { useAuth } from '../../src/contexts/AuthContext';
@@ -72,7 +73,7 @@ export default function PartnerForgotPasswordScreen() {
   };
 
   return (
-    <ScrollView
+    <FormScreen
       style={styles.screen}
       contentContainerStyle={[styles.content, { paddingTop: insets.top + 28, paddingBottom: insets.bottom + 28 }]}
       keyboardShouldPersistTaps="handled"
@@ -129,7 +130,7 @@ export default function PartnerForgotPasswordScreen() {
           <Text style={styles.link}>Back to sign in</Text>
         </Pressable>
       </Link>
-    </ScrollView>
+    </FormScreen>
   );
 }
 

@@ -29,6 +29,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import FormScreen from '../../src/components/FormScreen';
 import { useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MIN_TAP_TARGET, radius, useNotice } from '@feasty/design-system';
@@ -381,7 +382,7 @@ export default function CompleteRestaurantDetailsScreen() {
   const currentStepComplete = stepId === 'review' ? canSubmitPartnerOnboarding(form) : isStepComplete(stepId, form);
 
   return (
-    <ScrollView
+    <FormScreen
       style={styles.screen}
       contentContainerStyle={[styles.content, { paddingTop: insets.top + SCREEN_TOP_INSET, paddingBottom: insets.bottom + 28 }]}
       keyboardShouldPersistTaps="handled"
@@ -798,7 +799,7 @@ export default function CompleteRestaurantDetailsScreen() {
       <TouchableOpacity accessibilityRole="button" onPress={() => void signOut()} style={styles.secondaryButton}>
         <Text style={styles.secondaryButtonText}>Sign out</Text>
       </TouchableOpacity>
-    </ScrollView>
+    </FormScreen>
   );
 }
 

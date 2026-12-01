@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { Stack } from 'expo-router';
+import { KeyboardProvider } from 'react-native-keyboard-controller';
 import { AuthProvider } from '../src/contexts/AuthContext';
 import { installWebFocusRing, useFeastyFonts } from '@feasty/design-system';
 import { FeatureFlagsProvider } from '../src/contexts/FeatureFlagsContext';
@@ -47,10 +48,16 @@ export default function RootLayout() {
   useFeastyFonts();
 
   return (
-    <AuthProvider>
-      <FeatureFlagsProvider>
-        <RootLayoutNav />
-      </FeatureFlagsProvider>
-    </AuthProvider>
+    // KeyboardProvider is what feeds the IME inset to every FormScreen below;
+    // without it they behave as plain ScrollViews. It is above the navigator so
+    // the subscription survives route changes rather than being torn down and
+    // re-established on each one.
+    <KeyboardProvider>
+      <AuthProvider>
+        <FeatureFlagsProvider>
+          <RootLayoutNav />
+        </FeatureFlagsProvider>
+      </AuthProvider>
+    </KeyboardProvider>
   );
 }

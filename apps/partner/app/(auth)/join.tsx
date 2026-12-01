@@ -37,13 +37,13 @@ import { Link, useRouter } from 'expo-router';
 import {
   ActivityIndicator,
   Pressable,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import FormScreen from '../../src/components/FormScreen';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MIN_TAP_TARGET, radius, useNotice } from '@feasty/design-system';
 import { toUserMessage } from '../../../../packages/observability/src/userMessage';
@@ -345,7 +345,7 @@ export default function StaffJoinScreen() {
     );
 
   return (
-    <ScrollView
+    <FormScreen
       style={styles.screen}
       contentContainerStyle={[
         styles.content,
@@ -589,7 +589,7 @@ export default function StaffJoinScreen() {
           </Pressable>
         </Link>
       )}
-    </ScrollView>
+    </FormScreen>
   );
 }
 

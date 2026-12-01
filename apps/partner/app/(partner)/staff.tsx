@@ -23,7 +23,6 @@ import { useState } from 'react';
 import { useRouter } from 'expo-router';
 import {
   ActivityIndicator,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -31,6 +30,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import FormScreen from '../../src/components/FormScreen';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { MIN_TAP_TARGET, radius, useConfirm, useNotice } from '@feasty/design-system';
 import { toUserMessage } from '../../../../packages/observability/src/userMessage';
@@ -251,7 +251,7 @@ export default function PartnerStaffScreen() {
     // positions itself absolutely: inside a ScrollView it would anchor to the
     // bottom of the CONTENT and scroll away.
     <View style={styles.screen}>
-      <ScrollView
+      <FormScreen
         style={styles.scroll}
         contentContainerStyle={[styles.content, { paddingTop: insets.top + SCREEN_TOP_INSET }]}
       >
@@ -446,7 +446,7 @@ export default function PartnerStaffScreen() {
             ) : null}
           </>
         )}
-      </ScrollView>
+      </FormScreen>
       {notice}
       {confirmDialog}
     </View>
