@@ -18,7 +18,6 @@ import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
 import {
   Image,
-  ScrollView,
   StyleSheet,
   Switch,
   Text,
@@ -27,6 +26,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import FormScreen from '../../src/components/FormScreen';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AddressSearchField,
@@ -453,7 +453,7 @@ export default function StoreDetailsScreen() {
 
   return (
     <View style={styles.screen}>
-      <ScrollView style={styles.scroll} contentContainerStyle={[styles.content, { paddingTop: insets.top + SCREEN_TOP_INSET }]}>
+      <FormScreen style={styles.scroll} contentContainerStyle={[styles.content, { paddingTop: insets.top + SCREEN_TOP_INSET }]}>
         <TouchableOpacity style={styles.backLink} onPress={handleBack}>
           <Text style={styles.backLinkText}>&lsaquo; Store</Text>
         </TouchableOpacity>
@@ -809,7 +809,7 @@ export default function StoreDetailsScreen() {
             />
           </TouchableOpacity>
         </View>
-      </ScrollView>
+      </FormScreen>
       {notice}
       {confirmDialog}
     </View>

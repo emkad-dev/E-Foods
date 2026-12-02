@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, TouchableOpacity } from 'react-native';
+import FormScreen from '../../src/components/FormScreen';
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { BusyLabel, MIN_TAP_TARGET, radius } from '@feasty/design-system';
 import { reportError } from '../../../../packages/observability/src/sentry';
 import { validateEmailCode, validateVerifyEmailForm } from '../../src/domain/authFormValidation';
+import { resolveVerifyEmailDestination } from '../../src/domain/verifyEmailDestination';
 import {
   formatAuthError,
   sendVerificationEmail,
@@ -12,7 +14,7 @@ import {
 } from '../../src/services/supabase/auth';
 import { supabase } from '../../src/services/supabase/config';
 import { updateUserDocument } from '../../src/services/supabase/profile';
-import { resolvePartnerSuccessNotice, type PartnerSuccessNoticeKey } from '../../src/utils/successNotices';
+import { resolvePartnerSuccessNotice } from '../../src/utils/successNotices';
 import { partnerTheme } from '../../src/theme/palette';
 import { SCREEN_TITLE_SIZE, SCREEN_TITLE_WEIGHT } from '../../src/theme/screenChrome';
 
@@ -87,14 +89,26 @@ export default function PartnerVerifyEmailScreen() {
         await updateUserDocument(user.id, { emailVerified: true }).catch(() => undefined);
       }
 
-      // That session outlives the confirmation and this flow ends at sign-in.
-      await supabase.auth.signOut({ scope: 'local' }).catch(() => undefined);
+      // The session the code left behind is KEPT. This used to call
+      // `signOut({ scope: 'local' })` and send the partner to /login — asking
+      // someone who had just proved they own the address to prove it again,
+      // which is where sign-ups were being abandoned. The rule itself lives in
+      // `resolveVerifyEmailDestination`, with tests, including one that fails if
+      // the sign-out comes back.
+      const destination = resolveVerifyEmailDestination({ hasSession: Boolean(user?.id), redirectTo });
 
-      const noticeKey: PartnerSuccessNoticeKey = 'email-confirmed';
-      router.replace({
-        pathname: '/(auth)/login',
-        params: { notice: noticeKey, ...(redirectTo ? { redirectTo } : null) },
-      } as never);
+      if (destination.kind === 'sign-in') {
+        router.replace({
+          pathname: '/(auth)/login',
+          params: {
+            notice: destination.notice,
+            ...(destination.redirectTo ? { redirectTo: destination.redirectTo } : null),
+          },
+        } as never);
+        return;
+      }
+
+      router.replace(destination.path as never);
     } catch (nextError: any) {
       // `verifyEmailOtp` is a direct Supabase call, not routed through
       // `callBackendRpc`, so nothing else reports this.
@@ -141,10 +155,11 @@ export default function PartnerVerifyEmailScreen() {
   const codeIncomplete = Boolean(validateEmailCode({ value: code }));
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+    <FormScreen style={styles.screen} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
       <Text style={styles.title}>Confirm your email</Text>
       <Text style={styles.copy}>
-        Enter the 6-digit code we emailed you to confirm this partner account, then sign in to open your dashboard.
+        Enter the 6-digit code we emailed you to confirm this partner account. We&apos;ll take you straight to your
+        restaurant details — no need to sign in again.
       </Text>
 
       {notice && !error && !info ? (
@@ -238,7 +253,7 @@ export default function PartnerVerifyEmailScreen() {
           <Text style={styles.link}>Back to sign in</Text>
         </Pressable>
       </Link>
-    </ScrollView>
+    </FormScreen>
   );
 }
 

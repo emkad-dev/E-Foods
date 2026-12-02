@@ -57,13 +57,13 @@ import { useState } from 'react';
 import { useRouter } from 'expo-router';
 import {
   ActivityIndicator,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import FormScreen from '../../src/components/FormScreen';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BusyLabel, MIN_TAP_TARGET, radius, useNotice } from '@feasty/design-system';
 import { toUserMessage } from '../../../../packages/observability/src/userMessage';
@@ -166,7 +166,7 @@ export default function JoinRestaurantScreen() {
   };
 
   return (
-    <ScrollView
+    <FormScreen
       style={styles.screen}
       contentContainerStyle={[
         styles.content,
@@ -294,7 +294,7 @@ export default function JoinRestaurantScreen() {
           </TouchableOpacity>
         </>
       )}
-    </ScrollView>
+    </FormScreen>
   );
 }
 

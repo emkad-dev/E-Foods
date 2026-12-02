@@ -1,6 +1,7 @@
 import { Link, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
-import { Linking, Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import FormScreen from '../../src/components/FormScreen';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BusyLabel, MIN_TAP_TARGET, radius } from '@feasty/design-system';
 import AuthPasswordField from '../../src/components/AuthPasswordField';
@@ -67,7 +68,7 @@ export default function PartnerLoginScreen() {
   };
 
   return (
-    <ScrollView
+    <FormScreen
       style={styles.screen}
       contentContainerStyle={[styles.content, { paddingTop: insets.top + 28, paddingBottom: insets.bottom + 28 }]}
       keyboardShouldPersistTaps="handled"
@@ -154,7 +155,7 @@ export default function PartnerLoginScreen() {
           <Text style={styles.linkSecondary}>Looking to order food? Visit feasty.com.ng</Text>
         </Pressable>
       </View>
-    </ScrollView>
+    </FormScreen>
   );
 }
 

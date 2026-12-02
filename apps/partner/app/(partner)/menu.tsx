@@ -11,6 +11,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import FormScreen from '../../src/components/FormScreen';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BusyLabel, MIN_TAP_TARGET, radius, useNotice } from '@feasty/design-system';
 import {
@@ -502,7 +503,7 @@ export default function PartnerMenuScreen() {
     // positions itself absolutely: inside a ScrollView that would anchor it to
     // the bottom of the CONTENT and let it scroll away.
     <View style={styles.screen}>
-      <ScrollView
+      <FormScreen
         style={styles.scroll}
         contentContainerStyle={[styles.content, { paddingTop: insets.top + SCREEN_TOP_INSET }]}
         refreshControl={
@@ -763,7 +764,7 @@ export default function PartnerMenuScreen() {
             </View>
           ))}
         </View>
-      </ScrollView>
+      </FormScreen>
       <SoldOutUntilSheet
         itemName={soldOutTarget?.name ?? null}
         onClose={() => setSoldOutTarget(null)}

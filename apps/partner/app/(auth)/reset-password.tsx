@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, TouchableOpacity } from 'react-native';
+import FormScreen from '../../src/components/FormScreen';
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { BusyLabel, MIN_TAP_TARGET, radius } from '@feasty/design-system';
 import { reportError } from '../../../../packages/observability/src/sentry';
@@ -114,7 +115,7 @@ export default function PartnerResetPasswordScreen() {
   };
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
+    <FormScreen style={styles.screen} contentContainerStyle={styles.container} keyboardShouldPersistTaps="handled">
       <Text style={styles.title}>Choose a new partner password</Text>
       <Text style={styles.copy}>
         Enter the 6-digit code we emailed you, then set a fresh password for your partner account.
@@ -216,7 +217,7 @@ export default function PartnerResetPasswordScreen() {
           <Text style={styles.link}>Back to sign in</Text>
         </Pressable>
       </Link>
-    </ScrollView>
+    </FormScreen>
   );
 }
 
